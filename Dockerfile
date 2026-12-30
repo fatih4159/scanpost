@@ -17,6 +17,13 @@ RUN apt-get update \
         libsane-dev libusb-dev libusb-1.0-0-dev libncurses-dev \
     && rm -rf /var/lib/apt/lists/*
 
+# libbrscandec aus dem brscan-Repository ruft die Ghidra-Hilfsfunktionen
+# ZEXT816/ZEXT416/SUB168/CONCAT88/movlpd auf, ohne sie zu definieren. Als
+# Shared Library lässt sich das linken, scheitert aber beim Laden durch
+# scanimage („undefined symbol: ZEXT816“). docker/brother_helpers.c liefert
+# die fehlenden Definitionen und wird in die brscandec-Quellenliste gehängt.
+COPY docker/brother_helpers.c /tmp/brother_helpers.c
+
 # Die letzten beiden Werte im DCP-7030-Eintrag sind die USB-Endpunkte
 # (131 = 0x83 Bulk-IN, 4 = 0x04 Bulk-OUT). Fehlen sie, setzt das Backend
 # Ersatzwerte (0x84/0x03), die I-Kommando-Abfrage schlägt fehl und
@@ -24,6 +31,9 @@ RUN apt-get update \
 RUN git clone "${BRSCAN_REPO}" /usr/src/brscan \
     && cd /usr/src/brscan \
     && git checkout --detach "${BRSCAN_COMMIT}" \
+    && install -m 644 /tmp/brother_helpers.c libbrscandec/brother_helpers.c \
+    && sed -i 's|libbrscandec/brother_chreso.c)|libbrscandec/brother_chreso.c libbrscandec/brother_helpers.c)|' CMakeLists.txt \
+    && grep -q 'brother_helpers.c' CMakeLists.txt \
     && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
     && cmake --build build --parallel "$(nproc)" \
     && install -d /opt/brother/bin /opt/brother/lib/sane /opt/brother/share/sane/brother/models \

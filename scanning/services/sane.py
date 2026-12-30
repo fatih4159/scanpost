@@ -184,6 +184,11 @@ def friendly_error(stderr: str) -> str:
     lowered = text.lower()
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     detail = lines[-1][:300] if lines else "unbekannter Fehler"
+    if "symbol lookup error" in lowered or "undefined symbol" in lowered:
+        return (
+            "Das Brother-SANE-Backend ließ sich nicht laden (fehlende Bibliotheksfunktion). "
+            f"Das Docker-Image muss neu gebaut werden. scanimage: {detail}"
+        )
     if "device busy" in lowered:
         return "Der Scanner ist belegt (andere Anwendung oder laufender Auftrag)."
     if "permission" in lowered or "access denied" in lowered:

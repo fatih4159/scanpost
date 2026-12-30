@@ -62,8 +62,24 @@ class FriendlyErrorTests(SimpleTestCase):
         self.assertNotIn("Parameter", message)
         self.assertIn("sane_start: Invalid argument", message)
 
+    def test_symbol_lookup_error_asks_for_image_rebuild(self):
+        message = sane.friendly_error(
+            "scanimage: /usr/bin/scanimage: symbol lookup error: "
+            "/usr/local/lib/libbrscandec.so.1: undefined symbol: ZEXT816\n"
+        )
+        self.assertIn("neu gebaut", message)
+        self.assertIn("ZEXT816", message)
+
 
 class DockerModelEntryTests(SimpleTestCase):
+    def test_build_defines_missing_ghidra_helpers(self):
+        dockerfile = (Path(settings.BASE_DIR) / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("docker/brother_helpers.c", dockerfile)
+        helpers = Path(settings.BASE_DIR) / "docker" / "brother_helpers.c"
+        content = helpers.read_text(encoding="utf-8")
+        for symbol in ("ZEXT816", "ZEXT416", "SUB168", "CONCAT88", "movlpd"):
+            self.assertIn(symbol, content)
+
     def test_dcp7030_entry_keeps_usb_endpoints(self):
         dockerfile = (Path(settings.BASE_DIR) / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn('0x01ea,2,2,"DCP-7030",131,4', dockerfile)
