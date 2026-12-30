@@ -34,6 +34,13 @@ RUN git clone "${BRSCAN_REPO}" /usr/src/brscan \
     && install -m 644 /tmp/brother_helpers.c libbrscandec/brother_helpers.c \
     && sed -i 's|libbrscandec/brother_chreso.c)|libbrscandec/brother_chreso.c libbrscandec/brother_helpers.c)|' CMakeLists.txt \
     && grep -q 'brother_helpers.c' CMakeLists.txt \
+    && sed -i '/^sane_open (/,/<<< sane_open end/ { \
+        /if (!pdev) return/s/return SANE_STATUS_INVAL;/return fprintf(stderr, "scanpost: device lookup failed\\n"), SANE_STATUS_INVAL;/; \
+        /if (!rc) return/s/return SANE_STATUS_INVAL;/return fprintf(stderr, "scanpost: OpenDevice failed\\n"), SANE_STATUS_INVAL;/; \
+        /if (!QueryDeviceInfo(this))/{n;s/return SANE_STATUS_INVAL;/return fprintf(stderr, "scanpost: QueryDeviceInfo failed (USB IN=0x%x OUT=0x%x)\\n", (unsigned char)this->hScanner->usb_r_ep, (unsigned char)this->hScanner->usb_w_ep), SANE_STATUS_INVAL;/;}; \
+        /if ( !rc )/{n;s/return SANE_STATUS_INVAL;/return fprintf(stderr, "scanpost: LoadScanDecDll failed\\n"), SANE_STATUS_INVAL;/;}; \
+    }' libsane-brother/brother.c \
+    && test "$(grep -c 'scanpost:' libsane-brother/brother.c)" = 4 \
     && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
     && cmake --build build --parallel "$(nproc)" \
     && install -d /opt/brother/bin /opt/brother/lib/sane /opt/brother/share/sane/brother/models \
