@@ -22,6 +22,7 @@ RUN apt-get update \
 # Shared Library lässt sich das linken, scheitert aber beim Laden durch
 # scanimage („undefined symbol: ZEXT816“). docker/brother_helpers.c liefert
 # die fehlenden Definitionen und wird in die brscandec-Quellenliste gehängt.
+COPY docker/scanpost_open.inc /tmp/scanpost_open.inc
 COPY docker/brother_helpers.c /tmp/brother_helpers.c
 
 # Die letzten beiden Werte im DCP-7030-Eintrag sind die USB-Endpunkte
@@ -36,11 +37,14 @@ RUN git clone "${BRSCAN_REPO}" /usr/src/brscan \
     && grep -q 'brother_helpers.c' CMakeLists.txt \
     && sed -i '/^sane_open (/,/<<< sane_open end/ { \
         /if (!pdev) return/s/return SANE_STATUS_INVAL;/return fprintf(stderr, "scanpost: device lookup failed\\n"), SANE_STATUS_INVAL;/; \
-        /if (!rc) return/s/return SANE_STATUS_INVAL;/return fprintf(stderr, "scanpost: OpenDevice failed\\n"), SANE_STATUS_INVAL;/; \
+        /if (!rc) return/s/return SANE_STATUS_INVAL;/return fprintf(stderr, "brscan: OpenDevice failed\\n"), SANE_STATUS_INVAL;/; \
         /if (!QueryDeviceInfo(this))/{n;s/return SANE_STATUS_INVAL;/return fprintf(stderr, "scanpost: QueryDeviceInfo failed (USB IN=0x%x OUT=0x%x)\\n", (unsigned char)this->hScanner->usb_r_ep, (unsigned char)this->hScanner->usb_w_ep), SANE_STATUS_INVAL;/;}; \
         /if ( !rc )/{n;s/return SANE_STATUS_INVAL;/return fprintf(stderr, "scanpost: LoadScanDecDll failed\\n"), SANE_STATUS_INVAL;/;}; \
     }' libsane-brother/brother.c \
     && test "$(grep -c 'scanpost:' libsane-brother/brother.c)" = 4 \
+    && cp /tmp/scanpost_open.inc libsane-brother/ \
+    && sed -i -e '/^OpenDevice(/,/OPEN_POST_PROC:/{ /for (i = 0; i < RETRY_CNT;i++) {/,/OPEN_POST_PROC:/{ /OPEN_POST_PROC:/!d; }; }' -e '/OPEN_POST_PROC:/i #include "scanpost_open.inc"' libsane-brother/brother_devaccs.c \
+    && test "$(grep -c scanpost_open.inc libsane-brother/brother_devaccs.c)" = 1 \
     && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
     && cmake --build build --parallel "$(nproc)" \
     && install -d /opt/brother/bin /opt/brother/lib/sane /opt/brother/share/sane/brother/models \
