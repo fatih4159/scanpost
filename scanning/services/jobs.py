@@ -363,14 +363,10 @@ def _run_scan(job_id: int) -> None:
         job.save(update_fields=["status", "started_at", "status_detail"])
         _append_log(job_id, "Auftrag gestartet.")
 
-        device = ((rule.device if rule else "") or "").strip() or settings.DEFAULT_SANE_DEVICE
-        if not device:
-            devices = sane.list_devices()
-            if not devices:
-                raise sane.SaneError(
-                    "Kein Scanner gefunden. USB-Verbindung, /dev/bus/usb und Treiber prüfen (Seite „Scanner“)."
-                )
-            device = devices[0].name
+        preferred_device = ((rule.device if rule else "") or "").strip() or settings.DEFAULT_SANE_DEVICE
+        device, device_notice = sane.resolve_device(preferred_device)
+        if device_notice:
+            _append_log(job_id, device_notice)
         job.device = device
         job.status_detail = "Scanner startet …"
         job.save(update_fields=["device", "status_detail"])
@@ -510,14 +506,8 @@ def _run_append_scan(job_id: int) -> None:
         draft_pdf = documents[0]
 
         spec = job.scan_spec or {}
-        device = (job.device or "").strip() or settings.DEFAULT_SANE_DEVICE
-        if not device:
-            devices = sane.list_devices()
-            if not devices:
-                raise sane.SaneError(
-                    "Kein Scanner gefunden. USB-Verbindung, /dev/bus/usb und Treiber prüfen (Seite „Scanner“)."
-                )
-            device = devices[0].name
+        preferred_device = (job.device or "").strip() or settings.DEFAULT_SANE_DEVICE
+        device, device_notice = sane.resolve_device(preferred_device)
         resolution = int(spec.get("resolution") or 300)
         color_mode = spec.get("color_mode") or "Gray"
         page_size = spec.get("page_size") or "a4"
@@ -526,6 +516,8 @@ def _run_append_scan(job_id: int) -> None:
         job.status_detail = "Scanner startet …"
         job.save(update_fields=["device", "status_detail"])
         _append_log(job_id, f"Weiterer Scan angefordert: {device} · {resolution} dpi · {color_mode} · {page_size} · {source}.")
+        if device_notice:
+            _append_log(job_id, device_notice)
 
         work_dir = base / f"sources-{uuid.uuid4().hex[:8]}"
         request = sane.ScanRequest(

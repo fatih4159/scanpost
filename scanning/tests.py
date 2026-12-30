@@ -1,0 +1,55 @@
+from unittest import mock
+
+from django.test import SimpleTestCase
+
+from .services import sane
+
+
+class ResolveDeviceTests(SimpleTestCase):
+    devices = [
+        sane.ScannerDevice("brother:bus1;dev0", "Brother DCP 7030"),
+        sane.ScannerDevice("brother2:bus1;dev1", "Brother DCP 7020"),
+    ]
+
+    @mock.patch.object(sane, "list_devices")
+    def test_configured_device_is_kept(self, list_devices):
+        list_devices.return_value = self.devices
+        self.assertEqual(sane.resolve_device("brother2:bus1;dev1"), ("brother2:bus1;dev1", ""))
+
+    @mock.patch.object(sane, "list_devices")
+    def test_unknown_device_falls_back_to_first_detected(self, list_devices):
+        list_devices.return_value = self.devices
+        device, notice = sane.resolve_device("dcp7020")
+        self.assertEqual(device, "brother:bus1;dev0")
+        self.assertIn("dcp7020", notice)
+        self.assertIn("brother:bus1;dev0", notice)
+
+    @mock.patch.object(sane, "list_devices")
+    def test_empty_preference_uses_first_detected(self, list_devices):
+        list_devices.return_value = self.devices
+        self.assertEqual(sane.resolve_device(""), ("brother:bus1;dev0", ""))
+
+    @mock.patch.object(sane, "list_devices")
+    def test_no_devices_raises(self, list_devices):
+        list_devices.return_value = []
+        with self.assertRaisesMessage(sane.SaneError, "Kein Scanner gefunden"):
+            sane.resolve_device("dcp7020")
+
+
+class FriendlyErrorTests(SimpleTestCase):
+    def test_unknown_device_name_is_not_reported_as_bad_parameter(self):
+        message = sane.friendly_error("scanimage: open of device dcp7020 failed: Invalid argument\n")
+        self.assertIn("nicht öffnen", message)
+        self.assertNotIn("Parameter", message)
+        self.assertIn("open of device dcp7020", message)
+
+    def test_rejected_parameter_contains_scanimage_detail(self):
+        message = sane.friendly_error("scanimage: setting of option --mode failed (Invalid argument)\n")
+        self.assertIn("Parameter", message)
+        self.assertIn("setting of option --mode", message)
+
+    def test_permission_denied_gets_usb_hint(self):
+        message = sane.friendly_error(
+            "scanimage: open of device brother:bus1;dev0 failed: Permission denied\n"
+        )
+        self.assertIn("privileged: true", message)

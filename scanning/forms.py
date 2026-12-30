@@ -53,6 +53,10 @@ class ScanRuleForm(forms.ModelForm):
             "Halbautomatisch: Scans werden als PDF-Entwurf gesammelt, zusammengeführt und erst nach "
             "deiner Freigabe per Gmail gesendet. Die Rohdaten werden nach dem Zusammenführen gelöscht."
         )
+        self.fields["device"].help_text = (
+            "Nur nötig, wenn mehrere Scanner erkannt werden: exakter SANE-Name von der Seite „Scanner“ "
+            "(z. B. brother:bus1;dev0), kein Modellname. Ein unbekannter Name wird ignoriert."
+        )
 
 
 class MailAccountForm(forms.ModelForm):
