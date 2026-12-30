@@ -17,6 +17,8 @@ from pathlib import Path
 
 from django.core.cache import cache
 
+from . import dcp7030
+
 logger = logging.getLogger(__name__)
 
 DEVICE_LINE = re.compile(r"^device `(?P<name>[^']+)' is a (?P<description>.+?)\s*$")
@@ -79,6 +81,8 @@ def list_devices(timeout: int = 20) -> list[ScannerDevice]:
     devices = parse_devices(result.stdout)
     if not devices:
         devices = parse_devices(result.stderr)
+    devices.extend(ScannerDevice(name, "Brother DCP-7030 USB direkt (A4, Grau, 300 dpi)")
+                   for name in dcp7030.brother_scanners())
     return devices
 
 
@@ -93,6 +97,8 @@ def resolve_device(preferred: str = "", timeout: int = 20) -> tuple[str, str]:
     preferred = (preferred or "").strip()
     devices = list_devices(timeout=timeout)
     names = [device.name for device in devices]
+    if preferred.startswith(dcp7030.DCP_PREFIX) and preferred not in names:
+        raise SaneError("USB-Adresse geändert. DCP-7030 erneut auswählen.")
     if preferred in names:
         return preferred, ""
     if not names:
@@ -149,6 +155,29 @@ def build_scan_command(request: ScanRequest, out_dir: Path) -> list[str]:
 def scan(request: ScanRequest, out_dir: Path, timeout: int = 420, on_progress=None) -> ScanOutput:
     """Scannt ein Dokument. Flachbett liefert eine Seite, ADF alle Blätter im Einzug."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    compatible = (request.mode == "Gray" and request.resolution == 300
+                  and request.page_size == "a4" and request.source != "ADF")
+    direct = request.device if request.device.startswith(dcp7030.DCP_PREFIX) else ""
+    if compatible and request.device.startswith("brother:bus"):
+        usb = list(dcp7030.brother_scanners())
+        if len(usb) == 1:
+            matches = [d.name for d in list_devices()
+                       if d.name.startswith("brother:bus") and re.search(r"DCP[- ]?7030\b", d.description, re.I)]
+            if matches == [request.device]:
+                direct = usb[0]
+    if direct:
+        if not compatible:
+            raise SaneError("USB-Direktscan benötigt A4, Graustufen, 300 dpi und Flachbett.")
+        if on_progress:
+            on_progress(f"DCP-7030 USB-Direktscan ({direct}) …")
+        target = out_dir / "page-01.pnm"
+        try:
+            with dcp7030.brother_image(direct) as image:
+                image.save(target, format="PPM")
+        except OSError as exc:
+            raise SaneError(f"USB-Direktscan fehlgeschlagen: {exc}") from exc
+        return ScanOutput(pages=[target])
+
     command = build_scan_command(request, out_dir)
     if on_progress:
         on_progress("Scanner startet …")
@@ -185,7 +214,7 @@ def scan(request: ScanRequest, out_dir: Path, timeout: int = 420, on_progress=No
         if remaining > 0:
             devices = list_devices(timeout=min(20, remaining))
             remaining = timeout - (time.monotonic() - started)
-            if remaining > 0 and [d.name for d in devices] == [request.device]:
+            if remaining > 0 and [d.name for d in devices if not d.name.startswith(dcp7030.DCP_PREFIX)] == [request.device]:
                 if on_progress:
                     on_progress(friendly_error(stderr))
                 logger.warning("Brother %s: erneuter Versuch ohne -d", request.device)
