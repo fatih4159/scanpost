@@ -121,3 +121,23 @@ class BrotherOpenTests(SimpleTestCase):
                 with self.assertRaises(sane.SaneError):
                     sane.scan(sane.ScanRequest(self.device.name), Path(folder))
                 run.assert_called_once()
+
+
+class DirectScanTests(SimpleTestCase):
+    @mock.patch.object(sane.dcp7030, "brother_scanners", return_value={"dcp7030:002:005": "/dev/bus/usb/002/005"})
+    @mock.patch.object(sane, "list_devices")
+    @mock.patch.object(sane.subprocess, "run")
+    def test_existing_brother_uses_printly(self, run, devices, usb):
+        from tempfile import TemporaryDirectory
+        name = "brother:bus2;dev1"
+        devices.return_value = [sane.ScannerDevice(name, "Brother DCP-7030")]
+        run.return_value.stdout = (b"@" + (2480).to_bytes(2, "little") + b"A" * 2480) * 3508
+        with TemporaryDirectory() as folder:
+            result = sane.scan(sane.ScanRequest(name), Path(folder))
+            self.assertTrue(result.pages[0].read_bytes().startswith(b"P5\n2480 3508\n255\n"))
+            self.assertEqual(run.call_args.args[0], ["/usr/local/bin/dcp7030", "/dev/bus/usb/002/005"])
+
+    def test_direct_color_rejected(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as folder, self.assertRaises(sane.SaneError):
+            sane.scan(sane.ScanRequest("dcp7030:002:005", mode="Color"), Path(folder))
