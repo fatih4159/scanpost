@@ -81,6 +81,29 @@ def list_devices(timeout: int = 20) -> list[ScannerDevice]:
     return devices
 
 
+def resolve_device(preferred: str = "", timeout: int = 20) -> tuple[str, str]:
+    """Liefert den zu verwendenden SANE-Gerätenamen und ggf. einen Hinweis.
+
+    Gespeicherte Namen können veraltet sein (z. B. brother:bus1;dev0 nach
+    einem anderen USB-Steckplatz) oder versehentlich einen Modellnamen statt
+    des SANE-Namens enthalten. Kennt SANE den Namen nicht, wird das erste
+    gefundene Gerät verwendet.
+    """
+    preferred = (preferred or "").strip()
+    devices = list_devices(timeout=timeout)
+    names = [device.name for device in devices]
+    if preferred in names:
+        return preferred, ""
+    if not names:
+        raise SaneError(
+            "Kein Scanner gefunden. USB-Verbindung, /dev/bus/usb und Treiber prüfen (Seite „Scanner“)."
+        )
+    fallback = names[0]
+    if preferred:
+        return fallback, f"SANE-Gerät „{preferred}“ ist nicht angeschlossen – verwende „{fallback}“."
+    return fallback, ""
+
+
 def cached_devices(max_age: int = CACHE_SECONDS) -> dict:
     """Geräteliste für Oberfläche/Sidebar, kurz gecacht, wirft nie."""
     cached = cache.get(CACHE_KEY)
@@ -159,19 +182,33 @@ def friendly_error(stderr: str) -> str:
     if not text:
         return ""
     lowered = text.lower()
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    detail = lines[-1][:300] if lines else "unbekannter Fehler"
     if "device busy" in lowered:
         return "Der Scanner ist belegt (andere Anwendung oder laufender Auftrag)."
-    if "permission" in lowered or "access denied" in lowered or "open of device failed" in lowered:
+    if "permission" in lowered or "access denied" in lowered:
         return (
             "Kein Zugriff auf das USB-Gerät. Der Container braucht privileged: true und "
             "die Gerätefreigabe /dev/bus/usb:/dev/bus/usb."
         )
+    if "open of device" in lowered or "failed to open" in lowered:
+        return (
+            "Der Scanner ließ sich nicht öffnen – Gerätename, USB-Verbindung und Einschalttaste prüfen "
+            f"(Seite „Scanner“). scanimage: {detail}"
+        )
     if "no such device" in lowered or "device not found" in lowered or "invalid device" in lowered or "no device" in lowered:
         return "Scanner nicht gefunden – USB-Verbindung, Einschalttaste und SANE-Backend prüfen (Seite „Scanner“)."
-    if "invalid argument" in lowered:
-        return "Der Scanner hat einen Parameter abgelehnt (z. B. Auflösung oder Farbmodus). Details im Protokoll der Seite „Scanner“."
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    return "scanimage: " + (lines[-1][:300] if lines else "unbekannter Fehler")
+    if "sane_start" in lowered or "sane_open" in lowered:
+        return (
+            "Der Scanner ließ sich nicht starten – USB-Verbindung, Einschalttaste und "
+            f"SANE-Treiber-Backend prüfen (Seite „Scanner“). scanimage: {detail}"
+        )
+    if "invalid argument" in lowered or "setting of option" in lowered:
+        return (
+            "Der Scanner hat einen Parameter abgelehnt (z. B. Auflösung oder Farbmodus). "
+            f"scanimage: {detail}"
+        )
+    return "scanimage: " + detail
 
 
 def diagnostics() -> dict:

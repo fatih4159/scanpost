@@ -187,6 +187,7 @@
         <li>Der Container läuft mit <code>privileged: true</code> und der Freigabe <code>/dev/bus/usb:/dev/bus/usb</code> – nur so darf SANE auf das USB-Gerät zugreifen.</li>
         <li>Das Brother-SANE-Backend ist im Image gebaut. Auf dem Host ist kein Treiber nötig.</li>
         <li>Erscheint der Scanner unter <code>lsusb</code> als <code>04f9:01ea</code>, aber nicht in <code>scanimage -L</code>, hilft ein Neustart des Containers.</li>
+        <li>Als SANE-Gerätename gilt die Ausgabe von <code>scanimage -L</code> (z. B. <code>brother:bus1;dev0</code>), kein Modellname. Ein unbekannter Name wird automatisch durch das erste gefundene Gerät ersetzt – im Vorgangsprotokoll steht dann ein Hinweis.</li>
         <li>Bei „Device busy“: läuft noch ein anderer Scan? Scanbox führt immer nur einen Auftrag gleichzeitig aus.</li>
         <li>Scan-Taste ohne Wirkung: Läuft der Container <code>scanbox-keys</code>? Im Container zeigt <code>python manage.py run_scan_keys --once --dump</code> die Rohantwort des Scanners.</li>
       </ul>
