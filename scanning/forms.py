@@ -100,7 +100,7 @@ class MailAccountForm(forms.ModelForm):
         self.instance.pk = 1
         self._existing = MailAccount.load()
         self._original = (
-            {name: getattr(self._existing, name) for name in ("address", "mode", "username", *SECRET_FIELDS)}
+            {name: getattr(self._existing, name) for name in ("address", "mode", "username", "smtp_host", "smtp_port", "oauth_client_id", *SECRET_FIELDS)}
             if self._existing
             else {}
         )
@@ -117,6 +117,9 @@ class MailAccountForm(forms.ModelForm):
         else:
             for name in ("oauth_client_id", "oauth_client_secret", "oauth_refresh_token"):
                 self.fields[name].widget.attrs["disabled"] = True
+
+    def clean_app_password(self):
+        return "".join(self.cleaned_data["app_password"].split())
 
     def clean(self):
         cleaned = super().clean()
@@ -140,14 +143,24 @@ class MailAccountForm(forms.ModelForm):
 
     def save(self, commit=True):
         account = super().save(commit=False)
+        # Die Passwortfelder fehlen absichtlich in Meta.fields, damit keine
+        # Geheimnisse als Initialwerte im Formular landen.
+        if account.mode == MailAccount.MODE_APP_PASSWORD:
+            account.app_password = self.cleaned_data["app_password"]
+            if self._existing:
+                account.oauth_client_id = self._existing.oauth_client_id
+        else:
+            account.oauth_client_secret = self.cleaned_data["oauth_client_secret"]
+            account.oauth_refresh_token = self.cleaned_data["oauth_refresh_token"]
         account.pk = 1
         if not account.username:
             account.username = account.address
         account.smtp_host = (account.smtp_host or "smtp.gmail.com").strip()
         account.smtp_port = account.smtp_port or 587
-        changed = any(getattr(account, name) != self._original.get(name) for name in ("address", "mode", "username", *SECRET_FIELDS))
+        changed = any(getattr(account, name) != self._original.get(name) for name in ("address", "mode", "username", "smtp_host", "smtp_port", "oauth_client_id", *SECRET_FIELDS))
         if changed or not self._existing:
             account.verified_at = None
+            account.last_error = ""
         if commit:
             account.save()
         return account
