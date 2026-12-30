@@ -196,7 +196,7 @@ X_FRAME_OPTIONS = "DENY"
 # CUPS: z. B. "localhost:631" bei network_mode: host oder "cups:631" im Docker-Netz.
 CUPS_SERVER = os.environ.get("CUPS_SERVER", "").strip()
 
-# Optionaler Standard-Scanner, falls `scanimage -L` mehrere Geräte liefert.
+# USB-Adresse für mehrere DCP-7030.
 DEFAULT_SANE_DEVICE = os.environ.get("SCANBOX_SANE_DEVICE", "").strip()
 
 # Gmail lehnt Nachrichten über ~25 MB ab; wir bleiben mit Puffer darunter.
@@ -214,12 +214,12 @@ try:
     SCANKEY_USB_VENDOR, SCANKEY_USB_PRODUCT = (int(part, 16) for part in _scan_key_usb.split(":", 1))
 except ValueError:
     SCANKEY_USB_VENDOR, SCANKEY_USB_PRODUCT = 0x04F9, 0x01EA
-SCANKEY_POLL_SECONDS = max(0.2, env_float("SCANBOX_SCANKEY_POLL", 1.0))
+SCANKEY_POLL_SECONDS = max(0.2, env_float("SCANBOX_SCANKEY_POLL", 0.4))
 SCANKEY_USB_TIMEOUT_MS = max(500, env_int("SCANBOX_SCANKEY_TIMEOUT_MS", 3000))
-SCANKEY_RESOLUTION = env_int("SCANBOX_SCANKEY_RESOLUTION", 300)
-SCANKEY_COLOR_MODE = os.environ.get("SCANBOX_SCANKEY_MODE", "Gray").strip() or "Gray"
-SCANKEY_PAGE_SIZE = os.environ.get("SCANBOX_SCANKEY_PAGE_SIZE", "a4").strip() or "a4"
-SCANKEY_SOURCE = os.environ.get("SCANBOX_SCANKEY_SOURCE", "Flatbed").strip() or "Flatbed"
+SCANKEY_RESOLUTION = 300
+SCANKEY_COLOR_MODE = "Gray"
+SCANKEY_PAGE_SIZE = "a4"
+SCANKEY_SOURCE = "Flatbed"
 
 LOGGING = {
     "version": 1,
