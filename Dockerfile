@@ -41,7 +41,8 @@ RUN git clone "${BRSCAN_REPO}" /usr/src/brscan \
         /if (!QueryDeviceInfo(this))/{n;s/return SANE_STATUS_INVAL;/return fprintf(stderr, "scanpost: QueryDeviceInfo failed (USB IN=0x%x OUT=0x%x)\\n", (unsigned char)this->hScanner->usb_r_ep, (unsigned char)this->hScanner->usb_w_ep), SANE_STATUS_INVAL;/;}; \
         /if ( !rc )/{n;s/return SANE_STATUS_INVAL;/return fprintf(stderr, "scanpost: LoadScanDecDll failed\\n"), SANE_STATUS_INVAL;/;}; \
     }' libsane-brother/brother.c \
-    && test "$(grep -c 'scanpost:' libsane-brother/brother.c)" = 4 \
+    && test "$(grep -c 'scanpost:' libsane-brother/brother.c)" = 3 \
+    && grep -Fq 'brscan: OpenDevice failed' libsane-brother/brother.c \
     && cp /tmp/scanpost_open.inc libsane-brother/ \
     && sed -i -e '/^OpenDevice(/,/OPEN_POST_PROC:/{ /for (i = 0; i < RETRY_CNT;i++) {/,/OPEN_POST_PROC:/{ /OPEN_POST_PROC:/!d; }; }' -e '/OPEN_POST_PROC:/i #include "scanpost_open.inc"' libsane-brother/brother_devaccs.c \
     && test "$(grep -c scanpost_open.inc libsane-brother/brother_devaccs.c)" = 1 \
