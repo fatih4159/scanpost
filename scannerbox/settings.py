@@ -39,21 +39,48 @@ def env_float(name: str, default: float) -> float:
         return default
 
 
+ON_VERCEL = bool(os.environ.get("VERCEL"))
+_VERCEL_HOSTS = [
+    host.strip()
+    for host in (os.environ.get("VERCEL_URL"), os.environ.get("VERCEL_PROJECT_PRODUCTION_URL"))
+    if host and host.strip()
+]
+
 DEBUG = env_bool("DJANGO_DEBUG", False)
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "").strip()
 if not SECRET_KEY:
     if DEBUG:
         SECRET_KEY = "scanbox-lokaler-entwicklungs-schluessel-nicht-produktiv"
-    else:
+    elif not ON_VERCEL:
         raise ImproperlyConfigured(
             "DJANGO_SECRET_KEY fehlt. In der Stack-Konfiguration setzen, z. B. mit: openssl rand -base64 48"
         )
+    # Auf Vercel importiert der Build die Settings für collectstatic, bevor
+    # DJANGO_SECRET_KEY gesetzt sein muss. Ohne Schlüssel bleibt SECRET_KEY leer
+    # und die Middleware lehnt jede Anfrage ab.
 
-ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "*" if DEBUG else "localhost,127.0.0.1")
+# Django wirft beim Lesen eines leeren SECRET_KEY; Middleware und Bootstrap
+# prüfen stattdessen dieses Flag.
+SECRET_KEY_MISSING = not SECRET_KEY
+
+if ON_VERCEL:
+    _default_allowed_hosts = ",".join(["localhost", "127.0.0.1", *_VERCEL_HOSTS])
+else:
+    _default_allowed_hosts = "*" if DEBUG else "localhost,127.0.0.1"
+ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", _default_allowed_hosts)
 CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS")
+for _vercel_host in _VERCEL_HOSTS:
+    if _vercel_host not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(_vercel_host)
+    _origin = f"https://{_vercel_host}"
+    if _origin not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append(_origin)
 
-DATA_DIR = Path(os.environ.get("SCANBOX_DATA_DIR", BASE_DIR / "data")).resolve()
+# Vercel Functions haben nur ein flüchtiges, beschreibbares /tmp.
+DATA_DIR = Path(
+    os.environ.get("SCANBOX_DATA_DIR") or ("/tmp/scanbox" if ON_VERCEL else BASE_DIR / "data")
+).resolve()
 SCANS_DIR = DATA_DIR / "scans"
 PREVIEW_DIR = DATA_DIR / "previews"
 for _directory in (DATA_DIR, SCANS_DIR, PREVIEW_DIR):
@@ -71,6 +98,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "scanning.middleware.RequireSecretKeyMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -138,9 +166,9 @@ SESSION_COOKIE_HTTPONLY = True
 _samesite = os.environ.get("DJANGO_COOKIE_SAMESITE", "Lax")
 SESSION_COOKIE_SAMESITE = _samesite
 CSRF_COOKIE_SAMESITE = _samesite
-SESSION_COOKIE_SECURE = env_bool("DJANGO_SECURE_COOKIES", False)
+SESSION_COOKIE_SECURE = env_bool("DJANGO_SECURE_COOKIES", ON_VERCEL)
 CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
-if env_bool("DJANGO_TRUST_PROXY_PROTO", False):
+if env_bool("DJANGO_TRUST_PROXY_PROTO", ON_VERCEL):
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 X_FRAME_OPTIONS = "DENY"
