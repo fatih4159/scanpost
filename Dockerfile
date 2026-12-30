@@ -8,7 +8,7 @@
 # ---------------------------------------------------------------------------
 FROM debian:bookworm-slim AS scannerbuild
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev linux-libc-dev
-COPY dcp7030.c /tmp/
+COPY docker/dcp7030.c /tmp/
 RUN gcc -O2 -Wall /tmp/dcp7030.c -o /dcp7030
 
 FROM python:3.12-slim-bookworm AS backend-builder
