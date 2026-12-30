@@ -14,7 +14,7 @@ from django.views.decorators.http import require_POST
 
 from .forms import MailAccountForm, ScanRuleForm
 from .models import MailAccount, ScanJob, ScanRule
-from .services import jobs, mailer, printers, sane
+from .services import jobs, mailer, printers, sane, scankey
 from .services.imaging import RenderError, build_documents
 
 PREVIEW_NAME = re.compile(r"^preview-[a-f0-9]{8,16}\.png$")
@@ -368,6 +368,9 @@ def scanner_page(request):
         "scan_status": sane.cached_devices(),
         "diagnostics": sane.diagnostics(),
         "printer_status": printers.list_printers(),
+        "scan_key": scankey.read_status(),
+        "scan_key_spec": scankey.spec_line(),
+        "scan_key_usb": scankey.usb_id_label(),
         "preview_name": preview_name,
         "resolution_choices": [150, 200, 300],
         "mode_choices": [("Gray", "Graustufen"), ("Lineart", "Schwarz-Weiß (Text)"), ("Color", "Farbe")],

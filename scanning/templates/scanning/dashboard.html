@@ -12,7 +12,7 @@
       <a class="btn btn--ghost" href="{% url 'rule_create' %}">Neue Regel</a>
     </div>
   </div>
-  <p class="lede">Scans vom Brother DCP&nbsp;7030 laufen direkt in dein Gmail-Postfach – auf Klick oder nach Zeitplan.</p>
+  <p class="lede">Scans vom Brother DCP&nbsp;7030 laufen direkt in dein Gmail-Postfach – auf Klick, per Scan-Taste am Gerät oder nach Zeitplan.</p>
 </header>
 
 {% if active_job %}
@@ -73,7 +73,7 @@
     <span class="hint">Halbautomatisch · ohne Regel</span>
   </div>
   <div class="panel quick-scan">
-    <p class="panel-text">Sofort scannen und als PDF-Entwurf prüfen. Die Empfänger legst du erst bei der Freigabe fest – gesendet wird nichts ohne deine Freigabe.</p>
+    <p class="panel-text">Sofort scannen und als PDF-Entwurf prüfen. Die Empfänger legst du erst bei der Freigabe fest – gesendet wird nichts ohne deine Freigabe. Alternativ drückst du die Scan-Taste am DCP&nbsp;7030 – der Tastendienst startet dann denselben Entwurf.</p>
     <form method="post" action="{% url 'quick_scan' %}" class="quick-form">
       {% csrf_token %}
       <div class="quick-form-fields">

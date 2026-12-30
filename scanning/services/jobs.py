@@ -7,6 +7,8 @@ wird über die Datenbank an die Seite „Vorgang“ gemeldet.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import logging
 import shutil
 import threading
@@ -41,6 +43,27 @@ QUICK_SCAN_BODY = (
 
 def active_job() -> ScanJob | None:
     return ScanJob.objects.filter(status__in=ScanJob.ACTIVE_STATUSES).order_by("-created_at").first()
+
+
+@contextlib.contextmanager
+def _start_guard():
+    """Sperrt Start-Entscheidungen prozessübergreifend (Web, Scheduler, Scan-Taste).
+
+    Die Thread-Sperre schützt innerhalb eines Prozesses; die Dateisperre im
+    gemeinsamen Datenvolume verhindert, dass zwei Container gleichzeitig
+    „kein Auftrag aktiv“ sehen und beide einen Scan starten.
+    """
+    with _START_LOCK:
+        lock_path = settings.DATA_DIR / ".scan-start.lock"
+        handle = open(lock_path, "a+b")
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            yield
+        finally:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            finally:
+                handle.close()
 
 
 def _scan_spec(rule) -> dict:
@@ -133,7 +156,7 @@ def _purge_source_data(job_dir: Path, keep_names: set[str]) -> int:
 
 
 def start_scan(rule, trigger: str = "manual") -> ScanJob:
-    with _START_LOCK:
+    with _start_guard():
         if active_job():
             raise RuntimeError("Es läuft bereits ein Scan. Bitte warten, bis er abgeschlossen ist.")
         if not rule.is_semi:
@@ -158,15 +181,17 @@ def start_scan(rule, trigger: str = "manual") -> ScanJob:
         return job
 
 
-def start_quick_scan(scan_spec: dict) -> ScanJob:
-    with _START_LOCK:
+def start_quick_scan(scan_spec: dict, trigger: str = "manual") -> ScanJob:
+    with _start_guard():
         if active_job():
             raise RuntimeError("Es läuft bereits ein Scan. Bitte warten, bis er abgeschlossen ist.")
+        if trigger not in dict(ScanJob.TRIGGER_CHOICES):
+            trigger = "manual"
         when = timezone.now()
         job = ScanJob.objects.create(
             rule=None,
             rule_name=QUICK_SCAN_NAME,
-            trigger="manual",
+            trigger=trigger,
             mode=ScanRule.MODE_SEMI,
             recipients="",
             subject=_render_quick(QUICK_SCAN_SUBJECT, when),
@@ -178,7 +203,7 @@ def start_quick_scan(scan_spec: dict) -> ScanJob:
 
 
 def start_resend(job: ScanJob) -> None:
-    with _START_LOCK:
+    with _start_guard():
         if job.status == ScanJob.STATUS_REVIEW:
             raise RuntimeError("Der Entwurf wartet noch auf Freigabe. Bitte über „Freigeben & senden“ versenden.")
         if job.is_active:
@@ -194,7 +219,7 @@ def start_resend(job: ScanJob) -> None:
 
 
 def start_append_scan(job: ScanJob) -> None:
-    with _START_LOCK:
+    with _start_guard():
         job = ScanJob.objects.get(pk=job.pk)
         if job.status != ScanJob.STATUS_REVIEW:
             raise RuntimeError("Weitere Seiten lassen sich nur zu einem Entwurf hinzufügen, der auf Freigabe wartet.")
@@ -214,7 +239,7 @@ def start_append_scan(job: ScanJob) -> None:
 
 
 def approve_job(job: ScanJob, recipients_text: str | None = None) -> None:
-    with _START_LOCK:
+    with _start_guard():
         job = ScanJob.objects.get(pk=job.pk)
         if job.status != ScanJob.STATUS_REVIEW:
             raise RuntimeError("Dieser Vorgang wartet nicht auf Freigabe.")
@@ -240,7 +265,7 @@ def approve_job(job: ScanJob, recipients_text: str | None = None) -> None:
 
 
 def discard_job(job: ScanJob) -> None:
-    with _START_LOCK:
+    with _start_guard():
         job = ScanJob.objects.get(pk=job.pk)
         if job.status != ScanJob.STATUS_REVIEW:
             raise RuntimeError("Nur Entwürfe, die auf Freigabe warten, lassen sich verwerfen.")
@@ -258,7 +283,7 @@ def discard_job(job: ScanJob) -> None:
 def merge_drafts(target: ScanJob, source: ScanJob) -> ScanJob:
     if target.pk == source.pk:
         raise RuntimeError("Ein Entwurf kann nicht mit sich selbst zusammengeführt werden.")
-    with _START_LOCK:
+    with _start_guard():
         target = ScanJob.objects.get(pk=target.pk)
         source = ScanJob.objects.get(pk=source.pk)
         if target.status != ScanJob.STATUS_REVIEW or source.status != ScanJob.STATUS_REVIEW:

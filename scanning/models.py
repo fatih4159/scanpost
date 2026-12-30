@@ -270,7 +270,7 @@ class ScanJob(models.Model):
         (STATUS_FAILED, "Fehlgeschlagen"),
     ]
     ACTIVE_STATUSES = (STATUS_QUEUED, STATUS_RUNNING, STATUS_SENDING)
-    TRIGGER_CHOICES = [("manual", "Manuell"), ("schedule", "Zeitplan")]
+    TRIGGER_CHOICES = [("manual", "Manuell"), ("button", "Scan-Taste"), ("schedule", "Zeitplan")]
 
     rule = models.ForeignKey(ScanRule, null=True, blank=True, on_delete=models.SET_NULL, related_name="jobs")
     rule_name = models.CharField(max_length=120)

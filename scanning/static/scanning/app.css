@@ -512,6 +512,10 @@ a {
   border-bottom: 1px solid var(--line-strong);
 }
 
+.strip--four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
 .strip-cell {
   display: flex;
   flex-direction: column;
@@ -1289,15 +1293,16 @@ input[type="checkbox"] {
 }
 
 .check-list li {
-  display: flex;
-  gap: 10px;
+  position: relative;
+  padding-left: 16px;
 }
 
 .check-list li::before {
-  flex: none;
+  position: absolute;
+  top: 8px;
+  left: 0;
   width: 6px;
   height: 6px;
-  margin-top: 8px;
   border-radius: 50%;
   background: var(--signal);
   content: "";

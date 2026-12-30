@@ -25,6 +25,20 @@ def env_list(name: str, default: str = "") -> list[str]:
     return [item.strip() for item in os.environ.get(name, default).split(",") if item.strip()]
 
 
+def env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, str(default)).strip())
+    except ValueError:
+        return default
+
+
+def env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, str(default)).strip())
+    except ValueError:
+        return default
+
+
 DEBUG = env_bool("DJANGO_DEBUG", False)
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "").strip()
@@ -147,6 +161,19 @@ RETENTION_DAYS = int(os.environ.get("SCANBOX_RETENTION_DAYS", "30"))
 
 # Zeitlimit für einen Scanvorgang in Sekunden (600 dpi Flachbett kann dauern).
 SCAN_TIMEOUT_SECONDS = int(os.environ.get("SCANBOX_SCAN_TIMEOUT", "420"))
+
+# --- Scan-Taste am DCP-7030 (USB-Tastenerkennung über Vendor-Abfrage) --------
+_scan_key_usb = os.environ.get("SCANBOX_SCANKEY_USB", "04f9:01ea").strip().lower()
+try:
+    SCANKEY_USB_VENDOR, SCANKEY_USB_PRODUCT = (int(part, 16) for part in _scan_key_usb.split(":", 1))
+except ValueError:
+    SCANKEY_USB_VENDOR, SCANKEY_USB_PRODUCT = 0x04F9, 0x01EA
+SCANKEY_POLL_SECONDS = max(0.2, env_float("SCANBOX_SCANKEY_POLL", 1.0))
+SCANKEY_USB_TIMEOUT_MS = max(500, env_int("SCANBOX_SCANKEY_TIMEOUT_MS", 3000))
+SCANKEY_RESOLUTION = env_int("SCANBOX_SCANKEY_RESOLUTION", 300)
+SCANKEY_COLOR_MODE = os.environ.get("SCANBOX_SCANKEY_MODE", "Gray").strip() or "Gray"
+SCANKEY_PAGE_SIZE = os.environ.get("SCANBOX_SCANKEY_PAGE_SIZE", "a4").strip() or "a4"
+SCANKEY_SOURCE = os.environ.get("SCANBOX_SCANKEY_SOURCE", "Flatbed").strip() or "Flatbed"
 
 LOGGING = {
     "version": 1,

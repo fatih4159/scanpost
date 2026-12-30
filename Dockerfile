@@ -48,7 +48,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        sane-utils libusb-0.1-4 usbutils cups-client ca-certificates curl \
+        sane-utils libusb-0.1-4 libusb-1.0-0 usbutils cups-client ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
     && install -d /usr/lib/sane /usr/share/sane/brother /data
 
