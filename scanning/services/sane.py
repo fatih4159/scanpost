@@ -186,6 +186,8 @@ def scan(request: ScanRequest, out_dir: Path, timeout: int = 420, on_progress=No
             devices = list_devices(timeout=min(20, remaining))
             remaining = timeout - (time.monotonic() - started)
             if remaining > 0 and [d.name for d in devices] == [request.device]:
+                if on_progress:
+                    on_progress(friendly_error(stderr))
                 logger.warning("Brother %s: erneuter Versuch ohne -d", request.device)
                 if on_progress:
                     on_progress("Brother-Scanner wird automatisch geöffnet …")
@@ -208,6 +210,9 @@ def friendly_error(stderr: str) -> str:
     lowered = text.lower()
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     detail = lines[-1].removeprefix("scanimage: ")[:300] if lines else "unbekannter Fehler"
+    for line in reversed(lines):
+        if line.startswith("scanpost: "):
+            return "Brother-Treiber – " + line[10:250] + ". " + detail
     if "symbol lookup error" in lowered or "undefined symbol" in lowered:
         return (
             "Das Brother-SANE-Backend ließ sich nicht laden (fehlende Bibliotheksfunktion). "

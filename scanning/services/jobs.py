@@ -397,7 +397,10 @@ def _run_scan(job_id: int) -> None:
             source=source,
         )
         started = time.monotonic()
-        result = sane.scan(request, job_dir, timeout=settings.SCAN_TIMEOUT_SECONDS)
+        result = sane.scan(
+            request, job_dir, timeout=settings.SCAN_TIMEOUT_SECONDS,
+            on_progress=lambda message: _append_log(job_id, message),
+        )
         _append_log(job_id, f"{len(result.pages)} Seite(n) gescannt in {time.monotonic() - started:.0f} s.")
 
         semi = rule.is_semi if rule else True
@@ -523,7 +526,10 @@ def _run_append_scan(job_id: int) -> None:
         request = sane.ScanRequest(
             device=device, resolution=resolution, mode=color_mode, page_size=page_size, source=source
         )
-        result = sane.scan(request, work_dir, timeout=settings.SCAN_TIMEOUT_SECONDS)
+        result = sane.scan(
+            request, work_dir, timeout=settings.SCAN_TIMEOUT_SECONDS,
+            on_progress=lambda message: _append_log(job_id, message),
+        )
         _append_log(job_id, f"{len(result.pages)} weitere Seite(n) gescannt.")
 
         part_pdf = build_documents(
