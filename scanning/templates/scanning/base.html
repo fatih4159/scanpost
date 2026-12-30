@@ -1,0 +1,91 @@
+{% load static %}<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#202529">
+  <meta name="color-scheme" content="light">
+  <title>{% block title %}Scanbox{% endblock %}</title>
+  <meta name="description" content="Scanbox: Brother DCP-7030 per SANE scannen und automatisch über Gmail weiterleiten.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="{% static 'scanning/app.css' %}">
+  <link rel="icon" type="image/svg+xml" href="{% static 'scanning/favicon.svg' %}">
+</head>
+<body>
+<div class="shell">
+  <aside class="rail" aria-label="Seitenleiste">
+    <a class="brand" href="{% url 'dashboard' %}">
+      <svg class="brand-mark" viewBox="0 0 34 34" width="34" height="34" aria-hidden="true">
+        <rect x="1" y="1" width="32" height="32" rx="4" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        <path d="M8 21h18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        <path d="M6 13h22" fill="none" stroke="#d2452c" stroke-width="2.4" stroke-linecap="round"/>
+        <path d="M11 26h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity=".45"/>
+      </svg>
+      <span>
+        <span class="brand-name">SCANBOX</span>
+        <span class="brand-sub" style="display:block">DCP-7030 Relay</span>
+      </span>
+    </a>
+
+    <nav class="nav" aria-label="Hauptnavigation">
+      <a class="nav-link{% if nav == 'dashboard' %} is-active{% endif %}" href="{% url 'dashboard' %}"{% if nav == 'dashboard' %} aria-current="page"{% endif %}>
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7"/><rect x="13.5" y="3.5" width="7" height="7"/><rect x="3.5" y="13.5" width="7" height="7"/><rect x="13.5" y="13.5" width="7" height="7"/></svg>
+        Übersicht
+      </a>
+      <a class="nav-link{% if nav == 'jobs' %} is-active{% endif %}" href="{% url 'jobs' %}"{% if nav == 'jobs' %} aria-current="page"{% endif %}>
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h10"/></svg>
+        Vorgänge
+        {% if sidebar.pending_reviews %}<span class="nav-badge-count" title="Entwürfe warten auf Freigabe">{{ sidebar.pending_reviews }}</span>{% endif %}
+        {% if sidebar.active_job_id %}<span class="nav-badge-live" title="Scan läuft"></span>{% endif %}
+      </a>
+      <a class="nav-link{% if nav == 'rules' %} is-active{% endif %}" href="{% url 'rules' %}"{% if nav == 'rules' %} aria-current="page"{% endif %}>
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M18.5 7H20M4 17h1.5M11 17h9"/><circle cx="15.5" cy="7" r="2.2"/><circle cx="8.5" cy="17" r="2.2"/></svg>
+        Regeln
+      </a>
+      <a class="nav-link{% if nav == 'mail' %} is-active{% endif %}" href="{% url 'mail_settings' %}"{% if nav == 'mail' %} aria-current="page"{% endif %}>
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="m3.5 6.5 8.5 6.5 8.5-6.5"/></svg>
+        Gmail
+      </a>
+      <a class="nav-link{% if nav == 'scanner' %} is-active{% endif %}" href="{% url 'scanner' %}"{% if nav == 'scanner' %} aria-current="page"{% endif %}>
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="9" width="18" height="9" rx="1.5"/><path d="M7 9V6.5A1.5 1.5 0 0 1 8.5 5h7A1.5 1.5 0 0 1 17 6.5V9M7 14h10"/></svg>
+        Scanner
+      </a>
+    </nav>
+
+    <div class="rail-foot">
+      <div class="led-row" title="SANE-Scannerstatus">
+        <span class="led {% if sidebar.scanner_ok %}led--ok{% else %}led--warn{% endif %}" aria-hidden="true"></span>
+        <span class="led-label">SANE</span>
+        <span class="led-text">{% if sidebar.scanner_ok %}{{ sidebar.scanner_count }} Gerät{% if sidebar.scanner_count != 1 %}e{% endif %}{% else %}kein Gerät{% endif %}</span>
+      </div>
+      <div class="led-row" title="Gmail-Kontostatus">
+        <span class="led {% if sidebar.mail_verified %}led--ok{% elif sidebar.mail_ready %}led--warn{% else %}led--off{% endif %}" aria-hidden="true"></span>
+        <span class="led-label">GMAIL</span>
+        <span class="led-text">{% if sidebar.mail_verified %}verbunden{% elif sidebar.mail_ready %}ungeprüft{% else %}offen{% endif %}</span>
+      </div>
+      <p class="rail-plate">USB 04f9 · SANE · CUPS 631</p>
+      <form method="post" action="{% url 'logout' %}">
+        {% csrf_token %}
+        <button class="logout-btn" type="submit">Abmelden <span class="mono">({{ request.user.get_username }})</span></button>
+      </form>
+    </div>
+  </aside>
+
+  <div class="workspace">
+    <main class="content">
+      {% if messages %}
+      <ul class="flashes" role="status" aria-live="polite">
+        {% for message in messages %}
+        <li class="flash flash--{{ message.tags|default:'info' }}">{{ message }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
+<script src="{% static 'scanning/app.js' %}" defer></script>
+</body>
+</html>

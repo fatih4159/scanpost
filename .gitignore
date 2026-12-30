@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+data/
+staticfiles/
+.env
+.env.*
+.next/
+.DS_Store

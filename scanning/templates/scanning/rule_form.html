@@ -1,0 +1,74 @@
+{% extends "scanning/base.html" %}
+{% block title %}{% if is_new %}Neue Regel{% else %}Regel bearbeiten{% endif %} · Scanbox{% endblock %}
+
+{% block content %}
+<header class="page-head">
+  <p class="eyebrow">{% if is_new %}Neue Regel{% else %}Regel bearbeiten{% endif %}</p>
+  <div class="page-head-row">
+    <h1>{% if is_new %}Scan-Regel anlegen{% else %}{{ rule.name }}{% endif %}</h1>
+    <div class="page-actions">
+      <a class="btn btn--ghost" href="{% url 'rules' %}">Zurück zu den Regeln</a>
+    </div>
+  </div>
+  <p class="lede">Auflösung, Farbmodus und Seitengröße werden direkt an SANE übergeben. Für Textdokumente reicht meist 300 dpi in Graustufen oder Schwarz-Weiß.</p>
+</header>
+
+<form method="post" novalidate class="panel">
+  {% csrf_token %}
+  {% if form.non_field_errors %}
+  <ul class="errors--form">
+    {% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+
+  <div class="form-grid">
+    <p class="form-title field--full">Allgemein</p>
+    {% include "scanning/_field.html" with field=form.name wide=1 %}
+    <div class="field field--full">
+      <label class="checkbox-row" for="{{ form.enabled.id_for_label }}">
+        {{ form.enabled }}
+        <span>Regel aktiv <span class="optional">– deaktivierte Regeln laufen weder manuell noch per Zeitplan</span></span>
+      </label>
+      {% for error in form.enabled.errors %}<p class="error-text">{{ error }}</p>{% endfor %}
+    </div>
+    {% include "scanning/_field.html" with field=form.mode wide=1 %}
+
+    <p class="form-title field--full">Scan</p>
+    {% include "scanning/_field.html" with field=form.device wide=1 %}
+    {% include "scanning/_field.html" with field=form.resolution %}
+    {% include "scanning/_field.html" with field=form.color_mode %}
+    {% include "scanning/_field.html" with field=form.page_size %}
+    {% include "scanning/_field.html" with field=form.source %}
+    {% include "scanning/_field.html" with field=form.format %}
+    {% include "scanning/_field.html" with field=form.print_to %}
+
+    <p class="form-title field--full">Empfänger und Nachricht</p>
+    {% include "scanning/_field.html" with field=form.recipients wide=1 %}
+    {% include "scanning/_field.html" with field=form.subject wide=1 %}
+    {% include "scanning/_field.html" with field=form.body wide=1 %}
+
+    <p class="form-title field--full">Zeitplan</p>
+    {% include "scanning/_field.html" with field=form.schedule wide=1 %}
+    <div class="field" data-when="interval">
+      <label for="{{ form.interval_minutes.id_for_label }}">{{ form.interval_minutes.label }}</label>
+      {{ form.interval_minutes }}
+      {% if form.interval_minutes.help_text %}<p class="helptext">{{ form.interval_minutes.help_text }}</p>{% endif %}
+      {% for error in form.interval_minutes.errors %}<p class="error-text">{{ error }}</p>{% endfor %}
+    </div>
+    <div class="field" data-when="daily">
+      <label for="{{ form.daily_time.id_for_label }}">{{ form.daily_time.label }}</label>
+      {{ form.daily_time }}
+      {% if form.daily_time.help_text %}<p class="helptext">{{ form.daily_time.help_text }}</p>{% endif %}
+      {% for error in form.daily_time.errors %}<p class="error-text">{{ error }}</p>{% endfor %}
+    </div>
+  </div>
+
+  <div class="form-actions">
+    <button class="btn" type="submit">Regel speichern</button>
+    <a class="btn btn--ghost" href="{% url 'rules' %}">Abbrechen</a>
+    {% if not is_new %}
+    <span class="hint">Löschen geht auf der <a class="text-link" href="{% url 'rules' %}">Regelliste</a>.</span>
+    {% endif %}
+  </div>
+</form>
+{% endblock %}

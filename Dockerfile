@@ -1,0 +1,77 @@
+# syntax=docker/dockerfile:1
+
+# ---------------------------------------------------------------------------
+# Stufe 1: Brother-SANE-Backend (brscan3-Quellen) für ARM64/AMD64 kompilieren.
+# Brother liefert den DCP-7030 nur als i386/amd64-Binary aus; die bereinigten
+# Quellen von github.com/saimonn/brscan (GPLv2, Herkunft: Brother-Archiv)
+# lassen sich auf dem Raspberry Pi nativ bauen.
+# ---------------------------------------------------------------------------
+FROM python:3.12-slim-bookworm AS backend-builder
+
+ARG BRSCAN_REPO=https://github.com/saimonn/brscan.git
+ARG BRSCAN_COMMIT=95afa08c3942fa4442edc2f4ea260e75046b60bd
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        git ca-certificates build-essential cmake pkg-config \
+        libsane-dev libusb-dev libusb-1.0-0-dev libncurses-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN git clone "${BRSCAN_REPO}" /usr/src/brscan \
+    && cd /usr/src/brscan \
+    && git checkout --detach "${BRSCAN_COMMIT}" \
+    && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build build --parallel "$(nproc)" \
+    && install -d /opt/brother/bin /opt/brother/lib/sane /opt/brother/share/sane/brother/models \
+    && install -m 755 build/libsane-brother.so.1 /opt/brother/lib/sane/libsane-brother.so.1 \
+    && ln -sf libsane-brother.so.1 /opt/brother/lib/sane/libsane-brother.so \
+    && install -m 755 build/libbrscandec.so.1 /opt/brother/lib/libbrscandec.so.1 \
+    && ln -sf libbrscandec.so.1 /opt/brother/lib/libbrscandec.so \
+    && install -m 755 build/brsaneconfig /opt/brother/bin/brsaneconfig \
+    && cp -r libbrcolm/GrayCmData /opt/brother/share/sane/brother/ \
+    && install -m 644 data/brsanenetdevice.cfg /opt/brother/share/sane/brother/brsanenetdevice.cfg \
+    && sed '/^\[Support Model\]/a 0x01ea,2,2,"DCP-7030"' data/Brsane.ini > /opt/brother/share/sane/brother/Brsane.ini \
+    && grep -q 'DCP-7030' /opt/brother/share/sane/brother/Brsane.ini
+
+# ---------------------------------------------------------------------------
+# Stufe 2: Laufzeit-Image mit Django-App, SANE, CUPS-Client und Backend.
+# ---------------------------------------------------------------------------
+FROM python:3.12-slim-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    DEBIAN_FRONTEND=noninteractive \
+    SCANBOX_DATA_DIR=/data \
+    LD_LIBRARY_PATH=/usr/lib/sane
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        sane-utils libusb-0.1-4 usbutils cups-client ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d /usr/lib/sane /usr/share/sane/brother /data
+
+COPY --from=backend-builder /opt/brother/lib/sane/libsane-brother.so.1 /usr/lib/sane/libsane-brother.so.1
+COPY --from=backend-builder /opt/brother/lib/libbrscandec.so.1 /usr/local/lib/libbrscandec.so.1
+COPY --from=backend-builder /opt/brother/bin/brsaneconfig /usr/local/bin/brsaneconfig
+COPY --from=backend-builder /opt/brother/share/sane/brother/ /usr/share/sane/brother/
+
+RUN ln -sf libbrscandec.so.1 /usr/local/lib/libbrscandec.so \
+    && ldconfig \
+    && (grep -qx 'brother' /etc/sane.d/dll.conf || echo 'brother' >> /etc/sane.d/dll.conf)
+
+WORKDIR /app
+
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+RUN chmod +x /app/entrypoint.sh
+
+EXPOSE 8000
+
+# Der Container läuft bewusst als root: nur so darf libusb im Container
+# /dev/bus/usb öffnen, ohne udev-Regeln auf dem Host zu benötigen.
+ENTRYPOINT ["/app/entrypoint.sh"]
+CMD ["web", "gunicorn", "scannerbox.wsgi:application", "-c", "gunicorn.conf.py"]

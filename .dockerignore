@@ -1,0 +1,17 @@
+.git
+.gitignore
+.venv
+.next
+node_modules
+data
+staticfiles
+__pycache__
+**/__pycache__
+*.pyc
+*.pyo
+.env
+.env.*
+user_read_only_context
+v0_memories
+stack.env.example
+README.md

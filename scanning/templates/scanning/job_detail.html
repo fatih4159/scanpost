@@ -1,0 +1,166 @@
+{% extends "scanning/base.html" %}
+{% load scanbox %}
+{% block title %}Vorgang #{{ job.pk }} · Scanbox{% endblock %}
+
+{% block content %}
+<header class="page-head">
+  <p class="eyebrow">Vorgang #{{ job.pk }}</p>
+  <div class="page-head-row">
+    <h1>{{ job.rule_name }}</h1>
+    <div class="page-actions">
+      {% if not job.is_active and files and job.status != "review" %}
+      <form method="post" action="{% url 'job_resend' job.pk %}" data-confirm="Dokument erneut an die gespeicherten Empfänger senden?">
+        {% csrf_token %}
+        <button class="btn btn--ghost" type="submit">Erneut senden</button>
+      </form>
+      {% endif %}
+      <a class="btn btn--ghost" href="{% url 'jobs' %}">Zur Liste</a>
+    </div>
+  </div>
+  <p class="lede">{{ job.created_at|date:"d.m.Y, H:i" }} Uhr · {{ job.get_trigger_display }} ausgelöst{% if job.device %} · Gerät {{ job.device }}{% endif %}</p>
+</header>
+
+<div class="scanning-box" data-job-status data-job-url="{% url 'job_status' job.pk %}"{% if not job.is_active %} data-job-done="1"{% endif %}>
+  <div class="scanning-box-head">
+    <div>
+      <span class="pill pill--{{ job.status|status_tone }}" data-live-pill>{% if job.is_active %}<span class="pill__dot"></span>{% endif %}<span data-live-status>{{ job.get_status_display }}</span></span>
+      <p class="scanning-rule" data-live-detail>{{ job.status_detail|default:"Wartet auf Scanner" }}</p>
+    </div>
+    {% if job.is_active %}<span class="scanning-hint mono">Wird automatisch aktualisiert</span>{% endif %}
+  </div>
+  <p class="error-text" data-live-error{% if not job.error %} hidden{% endif %}>{{ job.error }}</p>
+  {% if job.is_active %}<div class="beam-track" aria-hidden="true"></div>{% endif %}
+</div>
+
+{% if is_review %}
+<section class="section" aria-labelledby="review-title">
+  <div class="section-head">
+    <h2 id="review-title">Freigabe</h2>
+    <span class="pill pill--review">Entwurf – nicht gesendet</span>
+  </div>
+  <div class="review-layout">
+    <div class="panel review-panel">
+      <p class="panel-text">Der Scan liegt als PDF bereit. Die E-Mail an {% for address in job.recipient_list %}<span class="mono">{{ address }}</span>{% if not forloop.last %}, {% endif %}{% endfor %} wird erst nach deiner Freigabe versendet. Die Rohdaten der Scans wurden nach dem Zusammenführen gelöscht.</p>
+      <div class="review-actions">
+        <form method="post" action="{% url 'job_approve' job.pk %}" data-confirm="Dokument jetzt freigeben und per Gmail an die Empfänger senden?">
+          {% csrf_token %}
+          <button class="btn" type="submit"{% if not account or not account.is_ready or active_job %} disabled{% endif %}>Freigeben &amp; senden</button>
+        </form>
+        <form method="post" action="{% url 'job_append_scan' job.pk %}">
+          {% csrf_token %}
+          <button class="btn btn--ghost" type="submit"{% if active_job %} disabled{% endif %}>Weiteren Scan anhängen</button>
+        </form>
+        <form method="post" action="{% url 'job_discard' job.pk %}" data-confirm="Entwurf wirklich verwerfen? PDF und gespeicherte Daten werden gelöscht.">
+          {% csrf_token %}
+          <button class="btn btn--danger" type="submit"{% if active_job %} disabled{% endif %}>Verwerfen</button>
+        </form>
+      </div>
+      {% if active_job %}
+      <p class="hint">Es läuft gerade ein anderer Scan. Freigabe und weitere Scans sind verfügbar, sobald er abgeschlossen ist.</p>
+      {% elif not account or not account.is_ready %}
+      <p class="hint">Zum Versenden zuerst das <a class="text-link" href="{% url 'mail_settings' %}">Gmail-Konto einrichten</a>. Prüfen, anhängen und verwerfen ist schon jetzt möglich.</p>
+      {% endif %}
+      <p class="hint">„Weiteren Scan anhängen“ scannt mit denselben Einstellungen wie dieser Entwurf, führt die neuen Seiten in dasselbe PDF zusammen und löscht die Rohdaten danach wieder.</p>
+    </div>
+    {% if other_drafts %}
+    <div class="panel">
+      <h3 class="panel-title">Weiteren Entwurf zusammenführen</h3>
+      <p class="panel-text">Hängt das PDF eines anderen Entwurfs an dieses PDF an. Danach wird der übernommene Entwurf samt Quelldaten gelöscht.</p>
+      <form method="post" action="{% url 'job_merge' job.pk %}" data-confirm="Gewählten Entwurf in dieses PDF übernehmen und seine Quelldaten löschen?" class="merge-form">
+        {% csrf_token %}
+        <div class="field">
+          <label for="merge-source">Entwurf auswählen</label>
+          <select id="merge-source" name="source" required>
+            {% for draft in other_drafts %}
+            <option value="{{ draft.pk }}">#{{ draft.pk }} · {{ draft.rule_name }} · {{ draft.created_at|date:"d.m. H:i" }} Uhr · {{ draft.pages }} Seite(n)</option>
+            {% endfor %}
+          </select>
+        </div>
+        <button class="btn btn--ghost" type="submit">Zusammenführen</button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
+
+{% if pdf_preview %}
+<section class="section" aria-labelledby="preview-title">
+  <div class="section-head">
+    <h2 id="preview-title">Vorschau</h2>
+    <span class="hint">PDF · {{ job.pages }} Seite(n) · {{ job.size_bytes|filesize }}</span>
+  </div>
+  <iframe class="pdf-frame" src="{% url 'job_file' job.pk files.0.index %}?inline=1" title="PDF-Vorschau des Entwurfs: {{ files.0.name }}"></iframe>
+</section>
+{% endif %}
+
+{% if files %}
+<section class="section" aria-labelledby="files-title">
+  <div class="section-head">
+    <h2 id="files-title">Dokumente</h2>
+    <span class="hint">{{ job.pages }} Seite(n) · {{ job.size_bytes|filesize }}</span>
+  </div>
+  <ul class="file-list">
+    {% for file in files %}
+    <li class="file-row">
+      <span class="file-name mono">{{ file.name }}</span>
+      <span class="file-size mono">{{ file.size|filesize }}</span>
+      {% if file.exists %}
+      <a class="btn btn--ghost btn--sm" href="{% url 'job_file' job.pk file.index %}?inline=1" target="_blank" rel="noopener">Ansehen</a>
+      <a class="btn btn--ghost btn--sm" href="{% url 'job_file' job.pk file.index %}">Herunterladen</a>
+      {% else %}
+      <span class="pill pill--idle">Datei fehlt</span>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<section class="section" aria-labelledby="details-title">
+  <div class="section-head">
+    <h2 id="details-title">Details</h2>
+  </div>
+  <dl class="facts">
+    <div>
+      <dt>Empfänger</dt>
+      <dd>{% for address in job.recipient_list %}{{ address }}{% if not forloop.last %}<br>{% endif %}{% empty %}–{% endfor %}</dd>
+    </div>
+    <div>
+      <dt>Betreff</dt>
+      <dd>{{ job.subject|default:"–" }}</dd>
+    </div>
+    <div>
+      <dt>Ablaufmodus</dt>
+      <dd>{{ job.mode_label }}</dd>
+    </div>
+    <div>
+      <dt>Seiten</dt>
+      <dd>{{ job.pages }}</dd>
+    </div>
+    <div>
+      <dt>Größe</dt>
+      <dd>{{ job.size_bytes|filesize }}</dd>
+    </div>
+    <div>
+      <dt>Freigegeben</dt>
+      <dd>{{ job.approved_at|date:"d.m.Y, H:i:s"|default:"–" }}</dd>
+    </div>
+    <div>
+      <dt>Quelldaten gelöscht</dt>
+      <dd>{{ job.sources_deleted_at|date:"d.m.Y, H:i:s"|default:"–" }}</dd>
+    </div>
+    <div>
+      <dt>Abgeschlossen</dt>
+      <dd>{{ job.finished_at|date:"d.m.Y, H:i:s"|default:"–" }}</dd>
+    </div>
+  </dl>
+</section>
+
+<section class="section" aria-labelledby="log-title">
+  <div class="section-head">
+    <h2 id="log-title">Protokoll</h2>
+  </div>
+  <pre class="console" data-live-log aria-label="Protokoll des Vorgangs">{{ job.log }}</pre>
+</section>
+{% endblock %}

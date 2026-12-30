@@ -1,0 +1,605 @@
+"""Führt Scan-Aufträge aus: scannen, Dokument bauen, mailen, optional drucken.
+
+Die App läuft mit einem Gunicorn-Worker (threads=8). Aufträge laufen in
+Daemon-Threads, damit die Oberfläche sofort antworten kann; der Status
+wird über die Datenbank an die Seite „Vorgang“ gemeldet.
+"""
+
+from __future__ import annotations
+
+import logging
+import shutil
+import threading
+import time
+import uuid
+from datetime import timedelta
+from pathlib import Path
+
+from django.conf import settings
+from django.utils import timezone
+
+from ..models import MailAccount, ScanJob, ScanRule
+from . import mailer, printers, sane
+from .imaging import RenderError, base_name_for, build_documents, merge_pdfs
+
+logger = logging.getLogger(__name__)
+
+_SCAN_LOCK = threading.Lock()
+_START_LOCK = threading.Lock()
+STALE_AFTER = timedelta(minutes=15)
+LOG_LIMIT = 8000
+
+
+def active_job() -> ScanJob | None:
+    return ScanJob.objects.filter(status__in=ScanJob.ACTIVE_STATUSES).order_by("-created_at").first()
+
+
+def _scan_spec(rule) -> dict:
+    return {
+        "resolution": int(rule.resolution),
+        "color_mode": rule.color_mode,
+        "page_size": rule.page_size,
+        "source": rule.source,
+    }
+
+
+def _job_dir(job: ScanJob) -> Path:
+    if not job.directory:
+        raise RuntimeError("Der Speicherordner des Vorgangs fehlt.")
+    root = settings.SCANS_DIR.resolve()
+    path = (settings.SCANS_DIR / job.directory).resolve()
+    if path == root or not path.is_relative_to(root) or not path.is_dir():
+        raise RuntimeError("Der Speicherordner des Vorgangs fehlt.")
+    return path
+
+
+def _stored_documents(job: ScanJob) -> list[Path]:
+    base = _job_dir(job)
+    entries = job.file_entries()
+    documents: list[Path] = []
+    missing: list[str] = []
+    for entry in entries:
+        path = (base / entry["name"]).resolve()
+        if not path.is_relative_to(base) or not path.is_file():
+            missing.append(entry["name"] or "(ohne Namen)")
+        else:
+            documents.append(path)
+    if not documents:
+        raise RuntimeError("Für diesen Vorgang sind keine Dateien gespeichert.")
+    if missing:
+        raise RuntimeError(f"Gespeicherte Dateien fehlen: {', '.join(missing)}")
+    return documents
+
+
+def _purge_source_data(job_dir: Path, keep_names: set[str]) -> int:
+    """Entfernt Rohscans und Zwischendateien; nur die finalen Dokumente bleiben."""
+    if not job_dir.is_dir():
+        return 0
+    removed = 0
+    for entry in list(job_dir.iterdir()):
+        if entry.name in keep_names:
+            continue
+        if entry.is_dir():
+            shutil.rmtree(entry, ignore_errors=True)
+        else:
+            entry.unlink(missing_ok=True)
+        removed += 1
+    return removed
+
+
+def start_scan(rule, trigger: str = "manual") -> ScanJob:
+    with _START_LOCK:
+        if active_job():
+            raise RuntimeError("Es läuft bereits ein Scan. Bitte warten, bis er abgeschlossen ist.")
+        if not rule.is_semi:
+            account = MailAccount.load()
+            if not account or not account.is_ready:
+                raise RuntimeError("Zuerst das Gmail-Konto einrichten (Seite „Gmail“).")
+        recipients = rule.recipient_list()
+        if not recipients:
+            raise RuntimeError("Die Regel hat keine Empfängeradresse.")
+        when = timezone.now()
+        job = ScanJob.objects.create(
+            rule=rule,
+            rule_name=rule.name,
+            trigger=trigger,
+            mode=rule.mode,
+            recipients="\n".join(recipients),
+            subject=rule.render_subject(when),
+            body=rule.render_body(when),
+            scan_spec=_scan_spec(rule),
+        )
+        _spawn(_run_scan, job.pk)
+        return job
+
+
+def start_resend(job: ScanJob) -> None:
+    with _START_LOCK:
+        if job.status == ScanJob.STATUS_REVIEW:
+            raise RuntimeError("Der Entwurf wartet noch auf Freigabe. Bitte über „Freigeben & senden“ versenden.")
+        if job.is_active:
+            raise RuntimeError("Dieser Vorgang ist noch aktiv.")
+        if not job.files:
+            raise RuntimeError("Für diesen Vorgang sind keine Dateien gespeichert.")
+        account = MailAccount.load()
+        if not account or not account.is_ready:
+            raise RuntimeError("Zuerst das Gmail-Konto einrichten (Seite „Gmail“).")
+        if active_job():
+            raise RuntimeError("Es läuft bereits ein Scan. Bitte warten, bis er abgeschlossen ist.")
+        _spawn(_run_resend, job.pk)
+
+
+def start_append_scan(job: ScanJob) -> None:
+    with _START_LOCK:
+        job = ScanJob.objects.get(pk=job.pk)
+        if job.status != ScanJob.STATUS_REVIEW:
+            raise RuntimeError("Weitere Seiten lassen sich nur zu einem Entwurf hinzufügen, der auf Freigabe wartet.")
+        if active_job():
+            raise RuntimeError("Es läuft bereits ein Scan. Bitte warten, bis er abgeschlossen ist.")
+        documents = _stored_documents(job)
+        if len(documents) != 1 or documents[0].suffix.lower() != ".pdf":
+            raise RuntimeError("Weitere Seiten lassen sich nur an einen PDF-Entwurf anhängen.")
+        if not job.scan_spec:
+            raise RuntimeError("Für diesen Entwurf sind keine Scan-Einstellungen gespeichert.")
+        job.status = ScanJob.STATUS_RUNNING
+        job.status_detail = "Weiterer Scan wird vorbereitet …"
+        job.error = ""
+        job.finished_at = None
+        job.save(update_fields=["status", "status_detail", "error", "finished_at"])
+        _spawn(_run_append_scan, job.pk)
+
+
+def approve_job(job: ScanJob) -> None:
+    with _START_LOCK:
+        job = ScanJob.objects.get(pk=job.pk)
+        if job.status != ScanJob.STATUS_REVIEW:
+            raise RuntimeError("Dieser Vorgang wartet nicht auf Freigabe.")
+        _stored_documents(job)
+        if not job.recipient_list():
+            raise RuntimeError("Für diesen Entwurf ist keine Empfängeradresse gespeichert.")
+        account = MailAccount.load()
+        if not account or not account.is_ready:
+            raise RuntimeError("Zuerst das Gmail-Konto einrichten (Seite „Gmail“).")
+        if active_job():
+            raise RuntimeError("Es läuft bereits ein Scan. Bitte warten, bis er abgeschlossen ist.")
+        job.status = ScanJob.STATUS_SENDING
+        job.status_detail = "Freigabe erteilt – wird an Gmail übergeben …"
+        job.approved_at = timezone.now()
+        job.error = ""
+        job.finished_at = None
+        job.save(update_fields=["status", "status_detail", "approved_at", "error", "finished_at"])
+        _spawn(_run_approved, job.pk)
+
+
+def discard_job(job: ScanJob) -> None:
+    with _START_LOCK:
+        job = ScanJob.objects.get(pk=job.pk)
+        if job.status != ScanJob.STATUS_REVIEW:
+            raise RuntimeError("Nur Entwürfe, die auf Freigabe warten, lassen sich verwerfen.")
+        if active_job():
+            raise RuntimeError("Es läuft gerade ein Scan. Bitte warten.")
+        try:
+            directory = _job_dir(job)
+        except RuntimeError:
+            directory = None
+        if directory is not None:
+            shutil.rmtree(directory, ignore_errors=True)
+        job.delete()
+
+
+def merge_drafts(target: ScanJob, source: ScanJob) -> ScanJob:
+    if target.pk == source.pk:
+        raise RuntimeError("Ein Entwurf kann nicht mit sich selbst zusammengeführt werden.")
+    with _START_LOCK:
+        target = ScanJob.objects.get(pk=target.pk)
+        source = ScanJob.objects.get(pk=source.pk)
+        if target.status != ScanJob.STATUS_REVIEW or source.status != ScanJob.STATUS_REVIEW:
+            raise RuntimeError("Zusammenführen geht nur mit Entwürfen, die auf Freigabe warten.")
+        if active_job():
+            raise RuntimeError("Es läuft gerade ein Scan. Bitte warten.")
+        target_docs = _stored_documents(target)
+        source_docs = _stored_documents(source)
+        if len(target_docs) != 1 or target_docs[0].suffix.lower() != ".pdf":
+            raise RuntimeError("Der Ziel-Entwurf ist kein PDF.")
+        if len(source_docs) != 1 or source_docs[0].suffix.lower() != ".pdf":
+            raise RuntimeError("Der gewählte Entwurf ist kein PDF.")
+        try:
+            pages_total = merge_pdfs([target_docs[0], source_docs[0]], target_docs[0])
+        except RenderError as exc:
+            raise RuntimeError(str(exc)) from exc
+
+        source_label = f"#{source.pk} „{source.rule_name}“"
+        try:
+            source_dir = _job_dir(source)
+        except RuntimeError:
+            source_dir = None
+        if source_dir is not None:
+            shutil.rmtree(source_dir, ignore_errors=True)
+        source.delete()
+
+        now = timezone.now()
+        size = target_docs[0].stat().st_size
+        target.files = [{"name": target_docs[0].name, "size": size}]
+        target.size_bytes = size
+        target.pages = pages_total
+        target.error = ""
+        target.status_detail = "E-Mail wird erst nach Freigabe gesendet."
+        target.sources_deleted_at = now
+        target.finished_at = target.finished_at or now
+        target.save(update_fields=["files", "size_bytes", "pages", "error", "status_detail", "sources_deleted_at", "finished_at"])
+        _append_log(target.pk, f"Entwurf {source_label} übernommen – PDF jetzt {pages_total} Seite(n). Quelldaten gelöscht.")
+        return target
+
+
+def _spawn(target, job_id: int) -> None:
+    thread = threading.Thread(target=target, args=(job_id,), daemon=True, name=f"scanbox-job-{job_id}")
+    thread.start()
+
+
+def _append_log(job_id: int, message: str) -> None:
+    stamp = timezone.localtime().strftime("%H:%M:%S")
+    job = ScanJob.objects.filter(pk=job_id).first()
+    if not job:
+        return
+    job.log = (job.log + f"[{stamp}] {message}\n")[-LOG_LIMIT:]
+    job.save(update_fields=["log"])
+
+
+def _fail(job_id: int, message: str) -> None:
+    ScanJob.objects.filter(pk=job_id).update(
+        status=ScanJob.STATUS_FAILED,
+        status_detail="Fehlgeschlagen",
+        error=message[:2000],
+        finished_at=timezone.now(),
+    )
+
+
+def _run_scan(job_id: int) -> None:
+    if not _SCAN_LOCK.acquire(blocking=False):
+        _fail(job_id, "Ein anderer Auftrag läuft noch. Bitte erneut starten.")
+        return
+    try:
+        job = ScanJob.objects.select_related("rule").get(pk=job_id)
+        rule = job.rule
+        if rule is None:
+            raise RuntimeError("Die zugehörige Regel wurde gelöscht.")
+
+        job.status = ScanJob.STATUS_RUNNING
+        job.started_at = timezone.now()
+        job.status_detail = "Scanner wird gesucht …"
+        job.save(update_fields=["status", "started_at", "status_detail"])
+        _append_log(job_id, "Auftrag gestartet.")
+
+        device = (rule.device or "").strip() or settings.DEFAULT_SANE_DEVICE
+        if not device:
+            devices = sane.list_devices()
+            if not devices:
+                raise sane.SaneError(
+                    "Kein Scanner gefunden. USB-Verbindung, /dev/bus/usb und Treiber prüfen (Seite „Scanner“)."
+                )
+            device = devices[0].name
+        job.device = device
+        job.status_detail = "Scanner startet …"
+        job.save(update_fields=["device", "status_detail"])
+        _append_log(job_id, f"Gerät: {device}")
+
+        directory = f"{timezone.localtime():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
+        job.directory = directory
+        job.save(update_fields=["directory"])
+        job_dir = settings.SCANS_DIR / directory
+        job_dir.mkdir(parents=True, exist_ok=True)
+
+        request = sane.ScanRequest(
+            device=device,
+            resolution=int(rule.resolution),
+            mode=rule.color_mode,
+            page_size=rule.page_size,
+            source=rule.source,
+        )
+        started = time.monotonic()
+        result = sane.scan(request, job_dir, timeout=settings.SCAN_TIMEOUT_SECONDS)
+        _append_log(job_id, f"{len(result.pages)} Seite(n) gescannt in {time.monotonic() - started:.0f} s.")
+
+        recipients = rule.recipient_list()
+        if not recipients:
+            raise mailer.MailError("Die Regel hat keine Empfängeradresse mehr.")
+        when = timezone.now()
+        job.pages = len(result.pages)
+        job.subject = rule.render_subject(when, pages=job.pages)
+        job.body = rule.render_body(when, pages=job.pages)
+        job.status_detail = "Dokument wird erstellt …"
+        job.save(update_fields=["pages", "subject", "body", "status_detail"])
+
+        semi = rule.is_semi
+        fmt = "pdf" if semi else rule.format
+        documents = build_documents(
+            result.pages, job_dir, fmt, rule.color_mode, base_name_for(rule.name, timezone.localtime())
+        )
+        for page in result.pages:
+            page.unlink(missing_ok=True)
+        removed = _purge_source_data(job_dir, {doc.name for doc in documents})
+
+        job.files = [{"name": doc.name, "size": doc.stat().st_size} for doc in documents]
+        job.size_bytes = sum(item["size"] for item in job.files)
+        job.sources_deleted_at = timezone.now()
+
+        if semi:
+            job.status = ScanJob.STATUS_REVIEW
+            job.status_detail = "E-Mail wird erst nach Freigabe gesendet."
+            job.error = ""
+            job.finished_at = timezone.now()
+            job.save(
+                update_fields=["files", "size_bytes", "status", "status_detail", "error", "finished_at", "sources_deleted_at"]
+            )
+            _append_log(
+                job_id,
+                f"PDF zusammengeführt: {documents[0].name} · {job.pages} Seite(n) · {job.size_bytes / 1048576:.2f} MB",
+            )
+            _append_log(job_id, f"Quelldaten gelöscht ({removed} Datei(en)).")
+            _append_log(job_id, "Entwurf wartet auf Freigabe – es wurde keine E-Mail gesendet.")
+            return
+
+        job.status = ScanJob.STATUS_SENDING
+        job.status_detail = "Wird an Gmail übergeben …"
+        job.save(update_fields=["files", "size_bytes", "status", "status_detail", "sources_deleted_at"])
+        _append_log(
+            job_id,
+            f"Dokument: {', '.join(doc.name for doc in documents)} ({job.size_bytes / 1048576:.2f} MB)",
+        )
+
+        mailer.send_message(MailAccount.load(), recipients, job.subject, job.body, documents)
+        _append_log(job_id, f"E-Mail an {', '.join(recipients)} gesendet.")
+
+        if rule.print_to:
+            try:
+                printers.print_file(documents[0], rule.print_to)
+                _append_log(job_id, f"An Drucker „{rule.print_to}“ geschickt.")
+            except printers.PrintError as exc:
+                _append_log(job_id, f"Druck fehlgeschlagen: {exc}")
+
+        job.status = ScanJob.STATUS_SENT
+        job.status_detail = "Gesendet"
+        job.error = ""
+        job.finished_at = timezone.now()
+        job.save(update_fields=["status", "status_detail", "error", "finished_at"])
+    except (sane.SaneError, mailer.MailError, RenderError, RuntimeError) as exc:
+        _append_log(job_id, f"Fehler: {exc}")
+        _fail(job_id, str(exc))
+    except Exception as exc:  # noqa: BLE001 - Hintergrund-Thread darf nicht still sterben
+        logger.exception("Scan-Auftrag %s unerwartet fehlgeschlagen", job_id)
+        _append_log(job_id, f"Unerwarteter Fehler: {exc}")
+        _fail(job_id, f"Unerwarteter Fehler: {exc}")
+    finally:
+        _SCAN_LOCK.release()
+
+
+def _restore_review(job_id: int, message: str) -> None:
+    updated = ScanJob.objects.filter(
+        pk=job_id, status=ScanJob.STATUS_RUNNING, mode=ScanRule.MODE_SEMI
+    ).update(
+        status=ScanJob.STATUS_REVIEW,
+        status_detail="Weiterer Scan fehlgeschlagen – Entwurf unverändert.",
+        error=message[:2000],
+        finished_at=timezone.now(),
+    )
+    if not updated:
+        _fail(job_id, message)
+
+
+def _run_append_scan(job_id: int) -> None:
+    if not _SCAN_LOCK.acquire(blocking=False):
+        _restore_review(job_id, "Ein anderer Auftrag läuft noch. Bitte erneut versuchen.")
+        return
+    work_dir: Path | None = None
+    try:
+        job = ScanJob.objects.get(pk=job_id)
+        if job.status != ScanJob.STATUS_RUNNING or not job.is_semi:
+            raise RuntimeError("Der Entwurf ist nicht mehr im richtigen Zustand.")
+        base = _job_dir(job)
+        documents = _stored_documents(job)
+        if len(documents) != 1 or documents[0].suffix.lower() != ".pdf":
+            raise RuntimeError("Weitere Seiten lassen sich nur an ein PDF anhängen.")
+        draft_pdf = documents[0]
+
+        spec = job.scan_spec or {}
+        device = (job.device or "").strip() or settings.DEFAULT_SANE_DEVICE
+        if not device:
+            devices = sane.list_devices()
+            if not devices:
+                raise sane.SaneError(
+                    "Kein Scanner gefunden. USB-Verbindung, /dev/bus/usb und Treiber prüfen (Seite „Scanner“)."
+                )
+            device = devices[0].name
+        resolution = int(spec.get("resolution") or 300)
+        color_mode = spec.get("color_mode") or "Gray"
+        page_size = spec.get("page_size") or "a4"
+        source = spec.get("source") or "Flatbed"
+        job.device = device
+        job.status_detail = "Scanner startet …"
+        job.save(update_fields=["device", "status_detail"])
+        _append_log(job_id, f"Weiterer Scan angefordert: {device} · {resolution} dpi · {color_mode} · {page_size} · {source}.")
+
+        work_dir = base / f"sources-{uuid.uuid4().hex[:8]}"
+        request = sane.ScanRequest(
+            device=device, resolution=resolution, mode=color_mode, page_size=page_size, source=source
+        )
+        result = sane.scan(request, work_dir, timeout=settings.SCAN_TIMEOUT_SECONDS)
+        _append_log(job_id, f"{len(result.pages)} weitere Seite(n) gescannt.")
+
+        part_pdf = build_documents(
+            result.pages, work_dir, "pdf", color_mode, f"teil-{uuid.uuid4().hex[:6]}"
+        )[0]
+        pages_total = merge_pdfs([draft_pdf, part_pdf], draft_pdf)
+
+        source_count = sum(1 for path in work_dir.rglob("*") if path.is_file())
+        shutil.rmtree(work_dir, ignore_errors=True)
+        work_dir = None
+        removed = source_count + _purge_source_data(base, {draft_pdf.name})
+
+        now = timezone.now()
+        size = draft_pdf.stat().st_size
+        job.files = [{"name": draft_pdf.name, "size": size}]
+        job.size_bytes = size
+        job.pages = pages_total
+        job.status = ScanJob.STATUS_REVIEW
+        job.status_detail = "E-Mail wird erst nach Freigabe gesendet."
+        job.error = ""
+        job.sources_deleted_at = now
+        job.finished_at = now
+        job.save(
+            update_fields=[
+                "files",
+                "size_bytes",
+                "pages",
+                "status",
+                "status_detail",
+                "error",
+                "sources_deleted_at",
+                "finished_at",
+            ]
+        )
+        _append_log(job_id, f"PDF aktualisiert: {pages_total} Seite(n) · {size / 1048576:.2f} MB.")
+        _append_log(job_id, f"Quelldaten gelöscht ({removed} Datei(en)).")
+        _append_log(job_id, "Entwurf wartet auf Freigabe – es wurde keine E-Mail gesendet.")
+    except (sane.SaneError, RenderError, RuntimeError) as exc:
+        _append_log(job_id, f"Fehler: {exc}")
+        _restore_review(job_id, str(exc))
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Weiterer Scan für Auftrag %s fehlgeschlagen", job_id)
+        _append_log(job_id, f"Unerwarteter Fehler: {exc}")
+        _restore_review(job_id, f"Unerwarteter Fehler: {exc}")
+    finally:
+        if work_dir is not None and work_dir.is_dir():
+            shutil.rmtree(work_dir, ignore_errors=True)
+        _SCAN_LOCK.release()
+
+
+def _run_approved(job_id: int) -> None:
+    if not _SCAN_LOCK.acquire(blocking=False):
+        _fail(job_id, "Ein anderer Auftrag läuft noch. Bitte „Erneut senden“ versuchen.")
+        return
+    try:
+        job = ScanJob.objects.select_related("rule").get(pk=job_id)
+        recipients = job.recipient_list()
+        if not recipients:
+            raise mailer.MailError("Für diesen Vorgang ist keine Empfängeradresse gespeichert.")
+        documents = _stored_documents(job)
+        _append_log(job_id, "Freigabe erteilt.")
+        job.status = ScanJob.STATUS_SENDING
+        job.status_detail = "Wird an Gmail übergeben …"
+        job.save(update_fields=["status", "status_detail"])
+
+        mailer.send_message(MailAccount.load(), recipients, job.subject or "Scan", job.body or "", documents)
+        _append_log(job_id, f"E-Mail an {', '.join(recipients)} gesendet.")
+
+        if job.rule and job.rule.print_to:
+            try:
+                printers.print_file(documents[0], job.rule.print_to)
+                _append_log(job_id, f"An Drucker „{job.rule.print_to}“ geschickt.")
+            except printers.PrintError as exc:
+                _append_log(job_id, f"Druck fehlgeschlagen: {exc}")
+
+        try:
+            removed = _purge_source_data(_job_dir(job), {doc.name for doc in documents})
+        except RuntimeError:
+            removed = 0
+        fields = ["status", "status_detail", "error", "finished_at"]
+        if removed:
+            job.sources_deleted_at = timezone.now()
+            fields.append("sources_deleted_at")
+            _append_log(job_id, f"Restliche Quelldaten gelöscht ({removed} Datei(en)).")
+
+        job.status = ScanJob.STATUS_SENT
+        job.status_detail = "Gesendet"
+        job.error = ""
+        job.finished_at = timezone.now()
+        job.save(update_fields=fields)
+    except (mailer.MailError, RenderError, RuntimeError) as exc:
+        _append_log(job_id, f"Fehler: {exc}")
+        _fail(job_id, str(exc))
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Versand nach Freigabe %s fehlgeschlagen", job_id)
+        _append_log(job_id, f"Unerwarteter Fehler: {exc}")
+        _fail(job_id, f"Unerwarteter Fehler: {exc}")
+    finally:
+        _SCAN_LOCK.release()
+
+
+def _run_resend(job_id: int) -> None:
+    if not _SCAN_LOCK.acquire(blocking=False):
+        _fail(job_id, "Ein anderer Auftrag läuft noch. Bitte erneut versuchen.")
+        return
+    try:
+        job = ScanJob.objects.get(pk=job_id)
+        recipients = job.recipient_list()
+        if not recipients:
+            raise mailer.MailError("Für diesen Vorgang ist keine Empfängeradresse gespeichert.")
+        documents = [settings.SCANS_DIR / job.directory / entry["name"] for entry in job.file_entries()]
+        missing = [doc.name for doc in documents if not doc.is_file()]
+        if missing:
+            raise mailer.MailError(f"Gespeicherte Dateien fehlen: {', '.join(missing)}")
+        job.status = ScanJob.STATUS_SENDING
+        job.status_detail = "Wird erneut gesendet …"
+        job.error = ""
+        job.finished_at = None
+        job.save(update_fields=["status", "status_detail", "error", "finished_at"])
+        _append_log(job_id, "Erneuter Versand gestartet.")
+        mailer.send_message(MailAccount.load(), recipients, job.subject or "Scan", job.body or "", documents)
+        _append_log(job_id, f"E-Mail an {', '.join(recipients)} gesendet.")
+        job.status = ScanJob.STATUS_SENT
+        job.status_detail = "Gesendet"
+        job.finished_at = timezone.now()
+        job.save(update_fields=["status", "status_detail", "finished_at"])
+    except (mailer.MailError, RuntimeError) as exc:
+        _append_log(job_id, f"Fehler: {exc}")
+        _fail(job_id, str(exc))
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Erneuter Versand %s fehlgeschlagen", job_id)
+        _append_log(job_id, f"Unerwarteter Fehler: {exc}")
+        _fail(job_id, f"Unerwarteter Fehler: {exc}")
+    finally:
+        _SCAN_LOCK.release()
+
+
+def recover_stale_jobs(now=None) -> int:
+    now = now or timezone.now()
+    cutoff = now - STALE_AFTER
+    stale = ScanJob.objects.filter(status__in=ScanJob.ACTIVE_STATUSES, created_at__lt=cutoff)
+    recovered = 0
+    for job in stale:
+        if job.is_semi and job.status == ScanJob.STATUS_RUNNING and job.files:
+            try:
+                _stored_documents(job)
+            except RuntimeError:
+                pass
+            else:
+                ScanJob.objects.filter(pk=job.pk).update(
+                    status=ScanJob.STATUS_REVIEW,
+                    status_detail="E-Mail wird erst nach Freigabe gesendet.",
+                    error="",
+                    finished_at=now,
+                )
+                _append_log(job.pk, "Hängender Vorgang wurde in den Entwurf zurückversetzt.")
+                recovered += 1
+                continue
+        _append_log(job.pk, "Auftrag hing fest und wurde als fehlgeschlagen markiert.")
+        _fail(job.pk, "Auftrag hing fest (Prozess neu gestartet?). Bitte erneut starten.")
+        recovered += 1
+    return recovered
+
+
+def purge_old_jobs(now=None) -> int:
+    days = settings.RETENTION_DAYS
+    if days <= 0:
+        return 0
+    cutoff = (now or timezone.now()) - timedelta(days=days)
+    scans_root = settings.SCANS_DIR.resolve()
+    removed = 0
+    for job in ScanJob.objects.filter(created_at__lt=cutoff).exclude(status__in=ScanJob.ACTIVE_STATUSES):
+        if job.directory:
+            target = (settings.SCANS_DIR / job.directory).resolve()
+            if target.is_relative_to(scans_root):
+                shutil.rmtree(target, ignore_errors=True)
+        job.delete()
+        removed += 1
+    return removed

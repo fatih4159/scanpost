@@ -1,0 +1,166 @@
+{% extends "scanning/base.html" %}
+{% block title %}Scanner &amp; Drucker · Scanbox{% endblock %}
+
+{% block content %}
+<header class="page-head">
+  <p class="eyebrow">Hardware</p>
+  <div class="page-head-row">
+    <h1>Scanner &amp; Drucker</h1>
+    <div class="page-actions">
+      <a class="btn btn--ghost" href="{% url 'scanner' %}">Status neu laden</a>
+    </div>
+  </div>
+  <p class="lede">SANE spricht den Brother DCP&nbsp;7030 direkt über USB an, CUPS übernimmt den Ausdruck. Ein Testscan prüft die Verbindung, ohne eine E-Mail zu senden.</p>
+</header>
+
+<section class="strip" aria-label="Hardwarestatus">
+  <div class="strip-cell">
+    <span class="strip-label">SANE-Geräte</span>
+    {% if scan_status.devices %}
+      {% for device in scan_status.devices %}
+      <span class="strip-value">{{ device.description }}</span>
+      <span class="strip-meta mono">{{ device.name }}</span>
+      {% endfor %}
+    {% else %}
+      <span class="strip-value"><span class="led led--warn" aria-hidden="true"></span>Kein Gerät</span>
+      <span class="strip-meta">{{ scan_status.error }}</span>
+    {% endif %}
+  </div>
+  <div class="strip-cell">
+    <span class="strip-label">scanimage</span>
+    <span class="strip-value mono" style="font-size: 14px">{{ diagnostics.binary|default:"nicht gefunden" }}</span>
+    <span class="strip-meta">Rückgabecode {{ diagnostics.scanimage_rc|default_if_none:"–" }}</span>
+  </div>
+  <div class="strip-cell">
+    <span class="strip-label">CUPS</span>
+    {% if printer_status.ok %}
+      <span class="strip-value"><span class="led led--ok" aria-hidden="true"></span>{{ printer_status.printers|length }} Drucker</span>
+      <span class="strip-meta">Server: {{ printer_status.server }}{% if printer_status.default %} · Standard {{ printer_status.default }}{% endif %}</span>
+    {% else %}
+      <span class="strip-value"><span class="led led--warn" aria-hidden="true"></span>Keine Drucker</span>
+      <span class="strip-meta">{{ printer_status.error }}</span>
+    {% endif %}
+  </div>
+</section>
+
+<section class="section" aria-labelledby="testscan-title">
+  <div class="section-head">
+    <h2 id="testscan-title">Testscan</h2>
+  </div>
+  <div class="split">
+    <div class="panel">
+      <form method="post" action="{% url 'scanner_test_scan' %}" data-busy-form>
+        {% csrf_token %}
+        <div class="form-grid form-grid--compact">
+          <div class="field">
+            <label for="scan-device">Gerät</label>
+            <select id="scan-device" name="device">
+              {% for device in scan_status.devices %}
+              <option value="{{ device.name }}">{{ device.description }} ({{ device.name }})</option>
+              {% empty %}
+              <option value="">– kein Gerät gefunden –</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label for="scan-resolution">Auflösung</label>
+            <select id="scan-resolution" name="resolution">
+              {% for value in resolution_choices %}
+              <option value="{{ value }}"{% if value == 200 %} selected{% endif %}>{{ value }} dpi</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label for="scan-mode">Farbmodus</label>
+            <select id="scan-mode" name="mode">
+              {% for value, label in mode_choices %}
+              <option value="{{ value }}"{% if value == "Gray" %} selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="form-actions">
+          <button class="btn" type="submit" data-busy-label="Scan läuft …"{% if not scan_status.devices %} disabled{% endif %}>Testscan starten</button>
+          <span class="hint">Flachbett, eine Seite, A4. Dauert je nach Auflösung etwa 10–40 Sekunden.</span>
+        </div>
+        <div class="scanning-box" data-busy-show hidden>
+          <div class="scanning-box-head">
+            <div>
+              <span class="pill pill--live"><span class="pill__dot"></span>Scan läuft</span>
+              <p class="scanning-rule">Der Scanner liest ein – bitte Deckel geschlossen halten.</p>
+            </div>
+          </div>
+          <div class="beam-track" aria-hidden="true"></div>
+        </div>
+      </form>
+    </div>
+
+    <div class="panel">
+      <h2 class="panel-title">Vorschau</h2>
+      {% if preview_name %}
+        <figure class="preview-frame">
+          <img src="{% url 'scanner_preview' %}?v={{ preview_name|slice:'-8:' }}" alt="Vorschau des letzten Testscans vom Flachbett">
+        </figure>
+      {% else %}
+        <p class="panel-text">Noch kein Testscan. Das Ergebnis des nächsten Testscans erscheint hier als Bild.</p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="cups-title">
+  <div class="section-head">
+    <h2 id="cups-title">CUPS-Drucker</h2>
+  </div>
+  <div class="panel">
+    {% if printer_status.ok %}
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Hinweis</th></tr>
+        </thead>
+        <tbody>
+          {% for printer in printer_status.printers %}
+          <tr>
+            <td class="mono">{{ printer.name }}</td>
+            <td>{{ printer.state }}</td>
+            <td>{% if printer.name == printer_status.default %}<span class="pill pill--ok">Standard</span>{% elif printer.name == "DCP7030" %}<span class="pill pill--idle">für Regel empfohlen</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="hint" style="margin-top: 14px">Druckername in einer Regel unter „Zusätzlich drucken über CUPS“ eintragen. Der Server ist über <span class="mono">CUPS_SERVER</span> gesetzt: {{ printer_status.server }}.</p>
+    {% else %}
+    <p class="panel-text">{{ printer_status.error }}</p>
+    <p class="hint">Läuft CUPS auf dem Raspberry Pi, hilft der Stack-Schalter <span class="mono">network_mode: host</span> oder <span class="mono">CUPS_SERVER=localhost:631</span>. Alternativ einen CUPS-Container nutzen und <span class="mono">CUPS_SERVER=cups:631</span> setzen.</p>
+    {% endif %}
+  </div>
+</section>
+
+<section class="section" aria-labelledby="diag-title">
+  <div class="section-head">
+    <h2 id="diag-title">Diagnose</h2>
+  </div>
+  <div class="stack">
+    <div class="panel">
+      <h3 class="panel-title">Wenn der Scanner nicht gefunden wird</h3>
+      <ul class="check-list">
+        <li>Der DCP-7030 ist eingeschaltet und per USB direkt am Raspberry Pi verbunden (kein Hub mit eigener Stromversorgung dazwischen).</li>
+        <li>Der Container läuft mit <code>privileged: true</code> und der Freigabe <code>/dev/bus/usb:/dev/bus/usb</code> – nur so darf SANE auf das USB-Gerät zugreifen.</li>
+        <li>Das Brother-SANE-Backend ist im Image gebaut. Auf dem Host ist kein Treiber nötig.</li>
+        <li>Erscheint der Scanner unter <code>lsusb</code> als <code>04f9:01ea</code>, aber nicht in <code>scanimage -L</code>, hilft ein Neustart des Containers.</li>
+        <li>Bei „Device busy“: läuft noch ein anderer Scan? Scanbox führt immer nur einen Auftrag gleichzeitig aus.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h3 class="panel-title">scanimage -L</h3>
+      <pre class="console" aria-label="Ausgabe von scanimage -L">{{ diagnostics.scanimage }}</pre>
+    </div>
+    <div class="panel">
+      <h3 class="panel-title">lsusb</h3>
+      <pre class="console" aria-label="Ausgabe von lsusb">{{ diagnostics.usb }}</pre>
+    </div>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,68 @@
+# Scanbox – Stack für Portainer auf dem Raspberry Pi 5.
+#
+# In Portainer als Stack vom Typ „Git Repository“ anlegen; Portainer klont
+# dieses Repository auf dem Pi und baut das Image dort (inkl. Brother-Backend).
+#
+# network_mode: host ist nötig, weil der Container
+#   - den Scanner direkt über /dev/bus/usb anspricht und
+#   - den CUPS-Dienst des Hosts unter localhost:631 erreicht.
+# privileged + /dev/bus/usb geben dem Container Zugriff auf das USB-Gerät.
+
+name: scanbox
+
+x-scanbox-common: &scanbox-common
+  build:
+    context: .
+    args:
+      BRSCAN_COMMIT: 95afa08c3942fa4442edc2f4ea260e75046b60bd
+  image: scanbox:latest
+  restart: unless-stopped
+  network_mode: host
+  privileged: true
+  devices:
+    - /dev/bus/usb:/dev/bus/usb
+  volumes:
+    - scanbox-data:/data
+  environment: &scanbox-env
+    DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY bitte in der Stack-Konfiguration setzen (openssl rand -base64 48)}
+    DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-*}
+    DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:-}
+    DJANGO_DEBUG: ${DJANGO_DEBUG:-0}
+    DJANGO_SECURE_COOKIES: ${DJANGO_SECURE_COOKIES:-0}
+    DJANGO_TRUST_PROXY_PROTO: ${DJANGO_TRUST_PROXY_PROTO:-0}
+    DJANGO_COOKIE_SAMESITE: ${DJANGO_COOKIE_SAMESITE:-Lax}
+    SCANBOX_ADMIN_USER: ${SCANBOX_ADMIN_USER:-admin}
+    SCANBOX_ADMIN_PASSWORD: ${SCANBOX_ADMIN_PASSWORD:-}
+    SCANBOX_DATA_DIR: /data
+    SCANBOX_PORT: ${SCANBOX_PORT:-8000}
+    SCANBOX_RETENTION_DAYS: ${SCANBOX_RETENTION_DAYS:-30}
+    SCANBOX_SANE_DEVICE: ${SCANBOX_SANE_DEVICE:-}
+    SCANBOX_MAX_MAIL_MB: ${SCANBOX_MAX_MAIL_MB:-20}
+    SCANBOX_SCAN_TIMEOUT: ${SCANBOX_SCAN_TIMEOUT:-420}
+    CUPS_SERVER: ${CUPS_SERVER:-localhost:631}
+    SANE_DEBUG_BROTHER: ${SANE_DEBUG_BROTHER:-0}
+    TZ: ${TZ:-Europe/Berlin}
+
+services:
+  web:
+    <<: *scanbox-common
+    container_name: scanbox-web
+    command: ["web", "gunicorn", "scannerbox.wsgi:application", "-c", "gunicorn.conf.py"]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('SCANBOX_PORT', '8000') + '/healthz/', timeout=4)"
+      interval: 30s
+      timeout: 8s
+      retries: 5
+      start_period: 60s
+
+  scheduler:
+    <<: *scanbox-common
+    container_name: scanbox-scheduler
+    command: ["scheduler", "python", "manage.py", "run_scheduler"]
+
+volumes:
+  scanbox-data:

@@ -1,0 +1,95 @@
+{% extends "scanning/base.html" %}
+{% block title %}Gmail · Scanbox{% endblock %}
+
+{% block content %}
+<header class="page-head">
+  <p class="eyebrow">Gmail</p>
+  <div class="page-head-row">
+    <h1>Versandkonto</h1>
+    <div class="page-actions">
+      {% if account and account.is_ready %}
+      <form method="post" action="{% url 'mail_test_send' %}">
+        {% csrf_token %}
+        <button class="btn btn--ghost" type="submit">Testmail an mich</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+  <p class="lede">Über dieses Konto verschickt Scanbox Scans per Gmail. Zugangsdaten werden verschlüsselt in der lokalen Datenbank gespeichert.</p>
+</header>
+
+<div class="status-band">
+  {% if account and account.is_verified %}
+    <span class="pill pill--ok">Anmeldung geprüft</span>
+    <span>seit {{ account.verified_at|date:"d.m.Y, H:i" }} Uhr als <strong>{{ account.address }}</strong></span>
+  {% elif account and account.is_ready %}
+    <span class="pill pill--live"><span class="pill__dot"></span>Noch nicht geprüft</span>
+    <span>Zugangsdaten sind gespeichert – mit „Speichern &amp; Anmeldung testen“ verbinden.</span>
+  {% else %}
+    <span class="pill pill--idle">Nicht eingerichtet</span>
+    <span>Ohne Konto können keine Scans versendet werden.</span>
+  {% endif %}
+  {% if account and account.last_error %}<p class="error-text">{{ account.last_error }}</p>{% endif %}
+</div>
+
+<form method="post" novalidate class="panel">
+  {% csrf_token %}
+  {% if form.non_field_errors %}
+  <ul class="errors--form">
+    {% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+
+  <div class="form-grid">
+    <p class="form-title field--full">Absender</p>
+    {% include "scanning/_field.html" with field=form.address %}
+    {% include "scanning/_field.html" with field=form.display_name %}
+
+    <p class="form-title field--full">Anmeldung</p>
+    {% include "scanning/_field.html" with field=form.mode wide=1 %}
+
+    <div class="mode-group" data-mode-group="app_password">
+      {% include "scanning/_field.html" with field=form.app_password wide=1 %}
+    </div>
+
+    <div class="mode-group" data-mode-group="oauth2">
+      {% include "scanning/_field.html" with field=form.oauth_client_id wide=1 %}
+      {% include "scanning/_field.html" with field=form.oauth_client_secret %}
+      {% include "scanning/_field.html" with field=form.oauth_refresh_token %}
+    </div>
+
+    <p class="form-title field--full">Server</p>
+    {% include "scanning/_field.html" with field=form.smtp_host %}
+    {% include "scanning/_field.html" with field=form.smtp_port %}
+    {% include "scanning/_field.html" with field=form.username wide=1 %}
+  </div>
+
+  <div class="note">
+    <details open>
+      <summary>So bekommst du ein Google-App-Passwort (empfohlen)</summary>
+      <ol>
+        <li>In der Google-Kontoverwaltung unter <code>myaccount.google.com</code> anmelden und die <strong>Bestätigung in zwei Schritten</strong> aktivieren.</li>
+        <li>Den Bereich <strong>Sicherheit</strong> öffnen und unter „App-Passwörter“ ein neues Passwort für „Scanbox“ erzeugen.</li>
+        <li>Die 16 Zeichen (ohne Leerzeichen) oben in das Feld <strong>Google-App-Passwort</strong> eintragen und mit „Speichern &amp; Anmeldung testen“ prüfen.</li>
+      </ol>
+      <p>Wichtig: Das normale Kontopasswort funktioniert nicht für SMTP. Läuft das Konto über ein Google Workspace eines Arbeitgebers oder ist ein Passkey erzwungen, blockiert die Administration oft App-Passwörter – dann bleibt der Weg über OAuth2.</p>
+    </details>
+    <details>
+      <summary>Alternative: OAuth2 (Client-ID, Secret, Refresh-Token)</summary>
+      <p>Für den Weg über OAuth2 wird in der Google Cloud Console ein OAuth-Client (Typ „Webanwendung“) angelegt. Der Scope lautet <code>https://mail.google.com/</code>, als Redirect-URI kann der <code>oauthplayground</code> von Google genutzt werden, um mit <code>access_type=offline</code> ein Refresh-Token zu erhalten.</p>
+      <ol>
+        <li>Client-ID und Client-Secret aus der Google Cloud Console eintragen.</li>
+        <li>Im OAuth-Playground die eigene Client-ID/Secret hinterlegen, Scope <code>https://mail.google.com/</code> wählen und autorisieren.</li>
+        <li>Den angezeigten Refresh-Token eintragen und den Modus „OAuth2“ wählen.</li>
+      </ol>
+      <p>Die Client-ID ist kein Geheimnis; Secret und Refresh-Token werden verschlüsselt gespeichert. Wird <code>DJANGO_SECRET_KEY</code> geändert, müssen alle Geheimnisse neu eingetragen werden.</p>
+    </details>
+  </div>
+
+  <div class="form-actions">
+    <button class="btn" type="submit" name="action" value="save">Speichern</button>
+    <button class="btn btn--ghost" type="submit" name="action" value="test">Speichern &amp; Anmeldung testen</button>
+    <span class="hint">Der Test meldet sich nur bei Gmail an, es wird keine E-Mail versendet.</span>
+  </div>
+</form>
+{% endblock %}

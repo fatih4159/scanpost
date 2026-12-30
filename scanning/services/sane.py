@@ -1,0 +1,195 @@
+"""Anbindung an SANE über das Kommandozeilenwerkzeug `scanimage`.
+
+Der Container bringt sane-utils und (im Docker-Image gebaut) das
+Brother-Backend mit. Alle Aufrufe laufen als Subprozess mit Timeout.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import shutil
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from django.core.cache import cache
+
+logger = logging.getLogger(__name__)
+
+DEVICE_LINE = re.compile(r"^device `(?P<name>[^']+)' is a (?P<description>.+?)\s*$")
+CACHE_KEY = "scanbox.sane.devices"
+CACHE_SECONDS = 10
+
+PAGE_SIZES_MM = {"a4": (210, 297), "letter": (216, 279), "a5": (148, 210)}
+# Optionwerte, die das Brother-SANE-Backend (brscan) erwartet.
+MODE_OPTIONS = {"Gray": "True Gray", "Lineart": "Black & White", "Color": "24bit Color"}
+ALLOWED_MODES = set(MODE_OPTIONS)
+ADF_SOURCE = "Automatic Document Feeder"
+
+
+class SaneError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class ScannerDevice:
+    name: str
+    description: str
+
+
+@dataclass(frozen=True)
+class ScanRequest:
+    device: str
+    resolution: int = 300
+    mode: str = "Gray"
+    page_size: str = "a4"
+    source: str = "Flatbed"
+
+
+@dataclass(frozen=True)
+class ScanOutput:
+    pages: list[Path]
+
+
+def scanimage_binary() -> str:
+    path = shutil.which("scanimage")
+    if not path:
+        raise SaneError("scanimage wurde nicht gefunden. Ist SANE (sane-utils) im Container installiert?")
+    return path
+
+
+def parse_devices(output: str) -> list[ScannerDevice]:
+    devices: list[ScannerDevice] = []
+    for line in (output or "").splitlines():
+        match = DEVICE_LINE.match(line.strip())
+        if match:
+            devices.append(ScannerDevice(match.group("name"), match.group("description")))
+    return devices
+
+
+def list_devices(timeout: int = 20) -> list[ScannerDevice]:
+    binary = scanimage_binary()
+    try:
+        result = subprocess.run([binary, "-L"], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise SaneError("scanimage -L hat nicht geantwortet (Zeitüberschreitung).") from exc
+    devices = parse_devices(result.stdout)
+    if not devices:
+        devices = parse_devices(result.stderr)
+    return devices
+
+
+def cached_devices(max_age: int = CACHE_SECONDS) -> dict:
+    """Geräteliste für Oberfläche/Sidebar, kurz gecacht, wirft nie."""
+    cached = cache.get(CACHE_KEY)
+    if cached is not None:
+        return cached
+    try:
+        devices = list_devices()
+        payload = {
+            "ok": True,
+            "devices": [{"name": device.name, "description": device.description} for device in devices],
+            "error": "" if devices else "Kein Scanner gefunden – ist der DCP-7030 per USB verbunden und eingeschaltet?",
+        }
+    except SaneError as exc:
+        payload = {"ok": False, "devices": [], "error": str(exc)}
+    cache.set(CACHE_KEY, payload, max_age)
+    return payload
+
+
+def invalidate_devices() -> None:
+    cache.delete(CACHE_KEY)
+
+
+def build_scan_command(request: ScanRequest, out_dir: Path) -> list[str]:
+    args = [
+        scanimage_binary(),
+        "-d",
+        request.device,
+        "--format=pnm",
+        "--resolution",
+        str(request.resolution),
+        "--mode",
+        MODE_OPTIONS.get(request.mode, MODE_OPTIONS["Gray"]),
+    ]
+    size = PAGE_SIZES_MM.get(request.page_size)
+    if size:
+        args += ["-x", str(size[0]), "-y", str(size[1])]
+    if request.source == "ADF":
+        args += ["--source", ADF_SOURCE, f"--batch={out_dir / 'page-%02d.pnm'}"]
+    return args
+
+
+def scan(request: ScanRequest, out_dir: Path, timeout: int = 420, on_progress=None) -> ScanOutput:
+    """Scannt ein Dokument. Flachbett liefert eine Seite, ADF alle Blätter im Einzug."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    command = build_scan_command(request, out_dir)
+    if on_progress:
+        on_progress("Scanner startet …")
+    started = time.monotonic()
+    try:
+        if request.source == "ADF":
+            result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+            pages = sorted(out_dir.glob("page-*.pnm"))
+            stderr = result.stderr or ""
+        else:
+            target = out_dir / "page-01.pnm"
+            with open(target, "wb") as handle:
+                result = subprocess.run(command, stdout=handle, stderr=subprocess.PIPE, timeout=timeout)
+            pages = [target] if target.exists() and target.stat().st_size > 0 else []
+            stderr = (result.stderr or b"").decode("utf-8", errors="replace")
+    except subprocess.TimeoutExpired as exc:
+        raise SaneError(
+            "Der Scan hat zu lange gedauert und wurde abgebrochen. Bitte niedrigere Auflösung wählen."
+        ) from exc
+
+    if result.returncode != 0 or not pages:
+        message = friendly_error(stderr) or f"scanimage endete mit Code {result.returncode}."
+        raise SaneError(message)
+
+    if on_progress:
+        on_progress(f"{len(pages)} Seite(n) in {time.monotonic() - started:.0f} s gescannt")
+    return ScanOutput(pages=pages)
+
+
+def friendly_error(stderr: str) -> str:
+    text = (stderr or "").strip()
+    if not text:
+        return ""
+    lowered = text.lower()
+    if "device busy" in lowered:
+        return "Der Scanner ist belegt (andere Anwendung oder laufender Auftrag)."
+    if "permission" in lowered or "access denied" in lowered or "open of device failed" in lowered:
+        return (
+            "Kein Zugriff auf das USB-Gerät. Der Container braucht privileged: true und "
+            "die Gerätefreigabe /dev/bus/usb:/dev/bus/usb."
+        )
+    if "no such device" in lowered or "device not found" in lowered or "invalid device" in lowered or "no device" in lowered:
+        return "Scanner nicht gefunden – USB-Verbindung, Einschalttaste und SANE-Backend prüfen (Seite „Scanner“)."
+    if "invalid argument" in lowered:
+        return "Der Scanner hat einen Parameter abgelehnt (z. B. Auflösung oder Farbmodus). Details im Protokoll der Seite „Scanner“."
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return "scanimage: " + (lines[-1][:300] if lines else "unbekannter Fehler")
+
+
+def diagnostics() -> dict:
+    """Rohdaten für die Fehlersuche auf der Scanner-Seite."""
+    info: dict = {"binary": shutil.which("scanimage"), "scanimage": "", "scanimage_rc": None, "usb": "", "usb_binary": shutil.which("lsusb")}
+    if info["binary"]:
+        try:
+            result = subprocess.run([info["binary"], "-L"], capture_output=True, text=True, timeout=20)
+            info["scanimage"] = ((result.stdout or "") + (result.stderr or "")).strip()
+            info["scanimage_rc"] = result.returncode
+        except subprocess.TimeoutExpired:
+            info["scanimage"] = "scanimage -L: Zeitüberschreitung nach 20 s"
+        except OSError as exc:
+            info["scanimage"] = f"scanimage -L: {exc}"
+    if info["usb_binary"]:
+        try:
+            result = subprocess.run([info["usb_binary"]], capture_output=True, text=True, timeout=10)
+            info["usb"] = (result.stdout or "").strip()
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            info["usb"] = f"lsusb: {exc}"
+    return info

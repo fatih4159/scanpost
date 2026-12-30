@@ -1,0 +1,55 @@
+{% extends "scanning/base.html" %}
+{% block title %}Regeln · Scanbox{% endblock %}
+
+{% block content %}
+<header class="page-head">
+  <p class="eyebrow">Regeln</p>
+  <div class="page-head-row">
+    <h1>Scan-Regeln</h1>
+    <div class="page-actions">
+      <a class="btn" href="{% url 'rule_create' %}">Neue Regel</a>
+    </div>
+  </div>
+  <p class="lede">Eine Regel beschreibt, wie gescannt wird und wer den Scan per Gmail bekommt. Jede Regel lässt sich per Klick oder nach Zeitplan auslösen.</p>
+</header>
+
+{% if not has_mail %}
+<p class="flash flash--warning" style="margin-bottom: 20px">Bevor Scans verschickt werden können, muss das <a class="text-link" href="{% url 'mail_settings' %}">Gmail-Konto eingerichtet</a> sein. Halbautomatische Regeln lassen sich auch vorher scannen – der Versand wartet dann auf die Freigabe.</p>
+{% endif %}
+
+{% if rules %}
+<div class="rule-grid">
+  {% for rule in rules %}
+  <article class="rule-card{% if not rule.enabled %} rule-card--off{% endif %}">
+    <div class="rule-card-top">
+      <h3>{{ rule.name }}</h3>
+      {% if rule.enabled %}<span class="pill pill--ok">aktiv</span>{% else %}<span class="pill pill--idle">pausiert</span>{% endif %}
+    </div>
+    <p class="rule-spec">{{ rule.spec_line }}</p>
+    <ul class="rule-recipients">
+      {% for address in rule.recipient_list %}<li>{{ address }}</li>{% endfor %}
+    </ul>
+    <p class="rule-meta">Modus: {{ rule.get_mode_display }}</p>
+    <p class="rule-meta">Zeitplan: {{ rule.schedule_label }}{% if rule.next_run %} · nächster Lauf {{ rule.next_run|date:"d.m. H:i" }}{% endif %}</p>
+    {% if rule.print_to %}<p class="rule-meta">Druck über CUPS: <span class="mono">{{ rule.print_to }}</span></p>{% endif %}
+    <div class="rule-card-foot">
+      <form method="post" action="{% url 'rule_scan' rule.pk %}">
+        {% csrf_token %}
+        <button class="btn" type="submit"{% if not rule.enabled or not has_mail and not rule.is_semi %} disabled{% endif %}>{% if rule.is_semi %}Scan starten{% else %}Jetzt scannen{% endif %}</button>
+      </form>
+      <a class="btn btn--ghost btn--sm" href="{% url 'rule_edit' rule.pk %}">Bearbeiten</a>
+      <form method="post" action="{% url 'rule_delete' rule.pk %}" data-confirm="Regel „{{ rule.name }}“ wirklich löschen? Bisherige Vorgänge bleiben erhalten.">
+        {% csrf_token %}
+        <button class="btn btn--danger btn--sm" type="submit">Löschen</button>
+      </form>
+    </div>
+  </article>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty">
+  <p>Noch keine Regel angelegt. Eine Regel legt Auflösung, Dateiformat, Empfänger und optional einen Zeitplan fest.</p>
+  <a class="btn" href="{% url 'rule_create' %}">Erste Regel anlegen</a>
+</div>
+{% endif %}
+{% endblock %}

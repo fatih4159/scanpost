@@ -1,0 +1,157 @@
+"""Einstellungen für Scanbox.
+
+Alle Werte kommen aus Umgebungsvariablen, damit derselbe Code im
+Portainer-Stack, in Docker Compose und lokal per .env läuft.
+"""
+
+import os
+from pathlib import Path
+
+from django.core.exceptions import ImproperlyConfigured
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
+
+
+def env_bool(name: str, default: bool = False) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def env_list(name: str, default: str = "") -> list[str]:
+    return [item.strip() for item in os.environ.get(name, default).split(",") if item.strip()]
+
+
+DEBUG = env_bool("DJANGO_DEBUG", False)
+
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "").strip()
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = "scanbox-lokaler-entwicklungs-schluessel-nicht-produktiv"
+    else:
+        raise ImproperlyConfigured(
+            "DJANGO_SECRET_KEY fehlt. In der Stack-Konfiguration setzen, z. B. mit: openssl rand -base64 48"
+        )
+
+ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "*" if DEBUG else "localhost,127.0.0.1")
+CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS")
+
+DATA_DIR = Path(os.environ.get("SCANBOX_DATA_DIR", BASE_DIR / "data")).resolve()
+SCANS_DIR = DATA_DIR / "scans"
+PREVIEW_DIR = DATA_DIR / "previews"
+for _directory in (DATA_DIR, SCANS_DIR, PREVIEW_DIR):
+    _directory.mkdir(parents=True, exist_ok=True)
+
+INSTALLED_APPS = [
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    "scanning",
+]
+
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+
+ROOT_URLCONF = "scannerbox.urls"
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+                "scanning.context_processors.sidebar",
+            ],
+        },
+    },
+]
+
+WSGI_APPLICATION = "scannerbox.wsgi.application"
+
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": DATA_DIR / "db.sqlite3",
+        "OPTIONS": {"timeout": 20},
+    }
+}
+
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
+LANGUAGE_CODE = "de"
+TIME_ZONE = os.environ.get("TZ", "Europe/Berlin")
+USE_I18N = True
+USE_TZ = True
+
+STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+}
+
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+LOGIN_URL = "login"
+LOGIN_REDIRECT_URL = "dashboard"
+LOGOUT_REDIRECT_URL = "login"
+
+SESSION_COOKIE_AGE = 60 * 60 * 24 * 14
+SESSION_COOKIE_HTTPONLY = True
+_samesite = os.environ.get("DJANGO_COOKIE_SAMESITE", "Lax")
+SESSION_COOKIE_SAMESITE = _samesite
+CSRF_COOKIE_SAMESITE = _samesite
+SESSION_COOKIE_SECURE = env_bool("DJANGO_SECURE_COOKIES", False)
+CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
+if env_bool("DJANGO_TRUST_PROXY_PROTO", False):
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+X_FRAME_OPTIONS = "DENY"
+
+# --- Scanbox -----------------------------------------------------------------
+
+# CUPS: z. B. "localhost:631" bei network_mode: host oder "cups:631" im Docker-Netz.
+CUPS_SERVER = os.environ.get("CUPS_SERVER", "").strip()
+
+# Optionaler Standard-Scanner, falls `scanimage -L` mehrere Geräte liefert.
+DEFAULT_SANE_DEVICE = os.environ.get("SCANBOX_SANE_DEVICE", "").strip()
+
+# Gmail lehnt Nachrichten über ~25 MB ab; wir bleiben mit Puffer darunter.
+MAX_SCAN_MAIL_BYTES = int(os.environ.get("SCANBOX_MAX_MAIL_MB", "20")) * 1024 * 1024
+
+# Aufbewahrung der Scan-Dateien und Job-Einträge in Tagen (0 = unbegrenzt).
+RETENTION_DAYS = int(os.environ.get("SCANBOX_RETENTION_DAYS", "30"))
+
+# Zeitlimit für einen Scanvorgang in Sekunden (600 dpi Flachbett kann dauern).
+SCAN_TIMEOUT_SECONDS = int(os.environ.get("SCANBOX_SCAN_TIMEOUT", "420"))
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"plain": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "plain"}},
+    "root": {"handlers": ["console"], "level": os.environ.get("SCANBOX_LOG_LEVEL", "INFO")},
+}
