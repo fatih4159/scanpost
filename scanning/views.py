@@ -19,6 +19,7 @@ from .services.imaging import RenderError, build_documents
 
 PREVIEW_NAME = re.compile(r"^preview-[a-f0-9]{8,16}\.png$")
 TEST_SCAN_RESOLUTIONS = (100, 150, 200, 300, 600)
+QUICK_SCAN_RESOLUTIONS = (150, 200, 300, 600)
 
 
 def _run_verification(request, account: MailAccount) -> bool:
@@ -44,6 +45,7 @@ def dashboard(request):
         if next_run:
             upcoming.append({"rule": rule, "when": next_run})
     upcoming.sort(key=lambda item: item["when"])
+    resolution_labels = dict(ScanRule.RESOLUTION_CHOICES)
     context = {
         "nav": "dashboard",
         "scan_status": scan_status,
@@ -54,6 +56,9 @@ def dashboard(request):
         "active_job": jobs.active_job(),
         "upcoming": upcoming[:6],
         "job_total": ScanJob.objects.count(),
+        "quick_resolutions": [(value, resolution_labels[value]) for value in QUICK_SCAN_RESOLUTIONS],
+        "quick_modes": ScanRule.COLOR_MODE_CHOICES,
+        "quick_sources": ScanRule.SOURCE_CHOICES,
     }
     return render(request, "scanning/dashboard.html", context)
 
@@ -151,8 +156,9 @@ def job_resend(request, pk):
 @login_required
 def job_approve(request, pk):
     job = get_object_or_404(ScanJob, pk=pk)
+    recipients_text = request.POST.get("recipients") if job.is_quick else None
     try:
-        jobs.approve_job(job)
+        jobs.approve_job(job, recipients_text=recipients_text)
     except RuntimeError as exc:
         messages.error(request, str(exc))
     else:
@@ -210,6 +216,37 @@ def job_merge(request, pk):
             f"Entwurf #{source_pk} wurde übernommen – PDF zusammengeführt, Quelldaten gelöscht.",
         )
     return redirect("job_detail", pk=target.pk)
+
+
+@require_POST
+@login_required
+def quick_scan(request):
+    try:
+        resolution = int(request.POST.get("resolution", "300"))
+    except (TypeError, ValueError):
+        resolution = 300
+    if resolution not in QUICK_SCAN_RESOLUTIONS:
+        resolution = 300
+    mode = request.POST.get("color_mode", "Gray")
+    if mode not in sane.ALLOWED_MODES:
+        mode = "Gray"
+    source = request.POST.get("source", "Flatbed")
+    if source not in dict(ScanRule.SOURCE_CHOICES):
+        source = "Flatbed"
+    scan_spec = {"resolution": resolution, "color_mode": mode, "page_size": "a4", "source": source}
+    try:
+        job = jobs.start_quick_scan(scan_spec)
+    except RuntimeError as exc:
+        messages.error(request, str(exc))
+        return redirect("dashboard")
+    mode_label = dict(ScanRule.COLOR_MODE_CHOICES).get(mode, mode)
+    source_label = dict(ScanRule.SOURCE_CHOICES).get(source, source)
+    messages.success(
+        request,
+        f"Schnellscan gestartet ({resolution} dpi, {mode_label}, {source_label}) – "
+        "der Entwurf erscheint nach dem Scan unter „Wartet auf Freigabe“.",
+    )
+    return redirect("job_detail", pk=job.pk)
 
 
 @login_required

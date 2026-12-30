@@ -319,6 +319,10 @@ class ScanJob(models.Model):
         return self.mode == ScanRule.MODE_SEMI
 
     @property
+    def is_quick(self) -> bool:
+        return self.rule_id is None
+
+    @property
     def mode_label(self) -> str:
         return "Halbautomatisch" if self.is_semi else "Automatisch"
 

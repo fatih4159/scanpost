@@ -21,7 +21,7 @@
     <div class="scanning-box-head">
       <div>
         <span class="pill pill--live" data-live-pill><span class="pill__dot"></span><span data-live-status>{{ active_job.get_status_display }}</span></span>
-        <p class="scanning-rule">Regel „{{ active_job.rule_name }}“ · <span data-live-detail>{{ active_job.status_detail }}</span></p>
+        <p class="scanning-rule">{% if active_job.is_quick %}Schnellscan{% else %}Regel „{{ active_job.rule_name }}“{% endif %} · <span data-live-detail>{{ active_job.status_detail }}</span></p>
       </div>
       <a class="btn btn--ghost btn--sm" href="{% url 'job_detail' active_job.pk %}">Vorgang ansehen</a>
     </div>
@@ -64,6 +64,49 @@
       <span class="strip-value">Keine geplant</span>
       <span class="strip-meta">Regeln laufen nur manuell</span>
     {% endif %}
+  </div>
+</section>
+
+<section class="section" aria-labelledby="quickscan-title">
+  <div class="section-head">
+    <h2 id="quickscan-title">Schnellscan</h2>
+    <span class="hint">Halbautomatisch · ohne Regel</span>
+  </div>
+  <div class="panel quick-scan">
+    <p class="panel-text">Sofort scannen und als PDF-Entwurf prüfen. Die Empfänger legst du erst bei der Freigabe fest – gesendet wird nichts ohne deine Freigabe.</p>
+    <form method="post" action="{% url 'quick_scan' %}" class="quick-form">
+      {% csrf_token %}
+      <div class="quick-form-fields">
+        <div class="field">
+          <label for="quick-resolution">Auflösung</label>
+          <select id="quick-resolution" name="resolution">
+            {% for value, label in quick_resolutions %}
+            <option value="{{ value }}"{% if value == 300 %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="quick-mode">Farbmodus</label>
+          <select id="quick-mode" name="color_mode">
+            {% for value, label in quick_modes %}
+            <option value="{{ value }}"{% if value == "Gray" %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="quick-source">Einzug</label>
+          <select id="quick-source" name="source">
+            {% for value, label in quick_sources %}
+            <option value="{{ value }}"{% if value == "Flatbed" %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <button class="btn" type="submit"{% if active_job %} disabled{% endif %}>Schnellscan starten</button>
+      </div>
+      {% if active_job %}
+      <p class="hint quick-form-hint">Es läuft gerade ein Scan. Ein Schnellscan ist wieder möglich, sobald er abgeschlossen ist.</p>
+      {% endif %}
+    </form>
   </div>
 </section>
 

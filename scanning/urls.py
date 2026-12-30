@@ -11,6 +11,7 @@ urlpatterns = [
         name="login",
     ),
     path("logout/", auth_views.LogoutView.as_view(), name="logout"),
+    path("schnellscan/", views.quick_scan, name="quick_scan"),
     path("scans/", views.jobs_page, name="jobs"),
     path("scans/<int:pk>/", views.job_detail, name="job_detail"),
     path("scans/<int:pk>/status/", views.job_status, name="job_status"),

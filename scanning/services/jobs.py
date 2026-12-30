@@ -16,9 +16,11 @@ from datetime import timedelta
 from pathlib import Path
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.utils import timezone
 
-from ..models import MailAccount, ScanJob, ScanRule
+from ..models import RECIPIENT_SPLIT, MailAccount, ScanJob, ScanRule
 from . import mailer, printers, sane
 from .imaging import RenderError, base_name_for, build_documents, merge_pdfs
 
@@ -28,6 +30,13 @@ _SCAN_LOCK = threading.Lock()
 _START_LOCK = threading.Lock()
 STALE_AFTER = timedelta(minutes=15)
 LOG_LIMIT = 8000
+QUICK_SCAN_NAME = "Schnellscan"
+QUICK_SCAN_SUBJECT = "Scan: Schnellscan – {date}"
+QUICK_SCAN_BODY = (
+    "Hallo,\n\n"
+    "anbei der Scan vom {date} um {time} Uhr ({pages} Seite(n)).\n\n"
+    "Viele Grüße\nScanbox"
+)
 
 
 def active_job() -> ScanJob | None:
@@ -41,6 +50,42 @@ def _scan_spec(rule) -> dict:
         "page_size": rule.page_size,
         "source": rule.source,
     }
+
+
+def _render_quick(template: str, when=None, pages: int = 0) -> str:
+    local = timezone.localtime(when or timezone.now())
+    text = template or ""
+    for token, value in {
+        "{date}": local.strftime("%d.%m.%Y"),
+        "{time}": local.strftime("%H:%M"),
+        "{pages}": str(pages or "–"),
+    }.items():
+        text = text.replace(token, value)
+    return text
+
+
+def _apply_recipients(job: ScanJob, raw: str) -> None:
+    addresses: list[str] = []
+    for part in RECIPIENT_SPLIT.split(raw or ""):
+        address = part.strip()
+        if address and address not in addresses:
+            addresses.append(address)
+    if not addresses:
+        raise RuntimeError("Bitte mindestens eine Empfängeradresse angeben.")
+    for address in addresses:
+        try:
+            validate_email(address)
+        except ValidationError as exc:
+            raise RuntimeError(f"Ungültige E-Mail-Adresse: {address}") from exc
+    job.recipients = "\n".join(addresses)
+    job.save(update_fields=["recipients"])
+
+
+def _refresh_quick_message(job: ScanJob) -> None:
+    when = job.created_at or timezone.now()
+    job.subject = _render_quick(QUICK_SCAN_SUBJECT, when, job.pages)
+    job.body = _render_quick(QUICK_SCAN_BODY, when, job.pages)
+    job.save(update_fields=["subject", "body"])
 
 
 def _job_dir(job: ScanJob) -> Path:
@@ -113,6 +158,25 @@ def start_scan(rule, trigger: str = "manual") -> ScanJob:
         return job
 
 
+def start_quick_scan(scan_spec: dict) -> ScanJob:
+    with _START_LOCK:
+        if active_job():
+            raise RuntimeError("Es läuft bereits ein Scan. Bitte warten, bis er abgeschlossen ist.")
+        when = timezone.now()
+        job = ScanJob.objects.create(
+            rule=None,
+            rule_name=QUICK_SCAN_NAME,
+            trigger="manual",
+            mode=ScanRule.MODE_SEMI,
+            recipients="",
+            subject=_render_quick(QUICK_SCAN_SUBJECT, when),
+            body=_render_quick(QUICK_SCAN_BODY, when),
+            scan_spec=scan_spec,
+        )
+        _spawn(_run_scan, job.pk)
+        return job
+
+
 def start_resend(job: ScanJob) -> None:
     with _START_LOCK:
         if job.status == ScanJob.STATUS_REVIEW:
@@ -149,11 +213,15 @@ def start_append_scan(job: ScanJob) -> None:
         _spawn(_run_append_scan, job.pk)
 
 
-def approve_job(job: ScanJob) -> None:
+def approve_job(job: ScanJob, recipients_text: str | None = None) -> None:
     with _START_LOCK:
         job = ScanJob.objects.get(pk=job.pk)
         if job.status != ScanJob.STATUS_REVIEW:
             raise RuntimeError("Dieser Vorgang wartet nicht auf Freigabe.")
+        if recipients_text is not None:
+            _apply_recipients(job, recipients_text)
+        if job.is_quick:
+            _refresh_quick_message(job)
         _stored_documents(job)
         if not job.recipient_list():
             raise RuntimeError("Für diesen Entwurf ist keine Empfängeradresse gespeichert.")
@@ -261,7 +329,7 @@ def _run_scan(job_id: int) -> None:
     try:
         job = ScanJob.objects.select_related("rule").get(pk=job_id)
         rule = job.rule
-        if rule is None:
+        if rule is None and (not job.is_semi or not job.scan_spec):
             raise RuntimeError("Die zugehörige Regel wurde gelöscht.")
 
         job.status = ScanJob.STATUS_RUNNING
@@ -270,7 +338,7 @@ def _run_scan(job_id: int) -> None:
         job.save(update_fields=["status", "started_at", "status_detail"])
         _append_log(job_id, "Auftrag gestartet.")
 
-        device = (rule.device or "").strip() or settings.DEFAULT_SANE_DEVICE
+        device = ((rule.device if rule else "") or "").strip() or settings.DEFAULT_SANE_DEVICE
         if not device:
             devices = sane.list_devices()
             if not devices:
@@ -289,31 +357,46 @@ def _run_scan(job_id: int) -> None:
         job_dir = settings.SCANS_DIR / directory
         job_dir.mkdir(parents=True, exist_ok=True)
 
+        if rule:
+            resolution = int(rule.resolution)
+            color_mode = rule.color_mode
+            page_size = rule.page_size
+            source = rule.source
+        else:
+            spec = job.scan_spec or {}
+            resolution = int(spec.get("resolution") or 300)
+            color_mode = spec.get("color_mode") or "Gray"
+            page_size = spec.get("page_size") or "a4"
+            source = spec.get("source") or "Flatbed"
         request = sane.ScanRequest(
             device=device,
-            resolution=int(rule.resolution),
-            mode=rule.color_mode,
-            page_size=rule.page_size,
-            source=rule.source,
+            resolution=resolution,
+            mode=color_mode,
+            page_size=page_size,
+            source=source,
         )
         started = time.monotonic()
         result = sane.scan(request, job_dir, timeout=settings.SCAN_TIMEOUT_SECONDS)
         _append_log(job_id, f"{len(result.pages)} Seite(n) gescannt in {time.monotonic() - started:.0f} s.")
 
-        recipients = rule.recipient_list()
-        if not recipients:
+        semi = rule.is_semi if rule else True
+        recipients = rule.recipient_list() if rule else job.recipient_list()
+        if not semi and not recipients:
             raise mailer.MailError("Die Regel hat keine Empfängeradresse mehr.")
         when = timezone.now()
         job.pages = len(result.pages)
-        job.subject = rule.render_subject(when, pages=job.pages)
-        job.body = rule.render_body(when, pages=job.pages)
+        if rule:
+            job.subject = rule.render_subject(when, pages=job.pages)
+            job.body = rule.render_body(when, pages=job.pages)
+        else:
+            job.subject = _render_quick(QUICK_SCAN_SUBJECT, when, job.pages)
+            job.body = _render_quick(QUICK_SCAN_BODY, when, job.pages)
         job.status_detail = "Dokument wird erstellt …"
         job.save(update_fields=["pages", "subject", "body", "status_detail"])
 
-        semi = rule.is_semi
         fmt = "pdf" if semi else rule.format
         documents = build_documents(
-            result.pages, job_dir, fmt, rule.color_mode, base_name_for(rule.name, timezone.localtime())
+            result.pages, job_dir, fmt, color_mode, base_name_for(job.rule_name, timezone.localtime())
         )
         for page in result.pages:
             page.unlink(missing_ok=True)
@@ -350,7 +433,7 @@ def _run_scan(job_id: int) -> None:
         mailer.send_message(MailAccount.load(), recipients, job.subject, job.body, documents)
         _append_log(job_id, f"E-Mail an {', '.join(recipients)} gesendet.")
 
-        if rule.print_to:
+        if rule and rule.print_to:
             try:
                 printers.print_file(documents[0], rule.print_to)
                 _append_log(job_id, f"An Drucker „{rule.print_to}“ geschickt.")

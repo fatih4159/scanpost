@@ -1223,6 +1223,37 @@ input[type="checkbox"] {
   width: 100%;
 }
 
+.quick-scan .panel-text {
+  margin-bottom: 16px;
+}
+
+.quick-form-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px 16px;
+}
+
+.quick-form-fields .field {
+  flex: 1 1 170px;
+}
+
+.quick-form-fields .btn {
+  flex: none;
+}
+
+.quick-form-hint {
+  margin-top: 12px;
+}
+
+.quick-recipients {
+  margin-bottom: 4px;
+}
+
+.quick-recipients textarea {
+  min-height: 68px;
+}
+
 .pdf-frame {
   display: block;
   width: 100%;
