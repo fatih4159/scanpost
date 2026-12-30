@@ -56,9 +56,9 @@ def dashboard(request):
         "active_job": jobs.active_job(),
         "upcoming": upcoming[:6],
         "job_total": ScanJob.objects.count(),
-        "quick_resolutions": [(value, resolution_labels[value]) for value in QUICK_SCAN_RESOLUTIONS],
-        "quick_modes": ScanRule.COLOR_MODE_CHOICES,
-        "quick_sources": ScanRule.SOURCE_CHOICES,
+        "quick_resolutions": [(300, resolution_labels[300])],
+        "quick_modes": [("Gray", "Graustufen")],
+        "quick_sources": [("Flatbed", "Flachbett")],
     }
     return render(request, "scanning/dashboard.html", context)
 
@@ -221,18 +221,7 @@ def job_merge(request, pk):
 @require_POST
 @login_required
 def quick_scan(request):
-    try:
-        resolution = int(request.POST.get("resolution", "300"))
-    except (TypeError, ValueError):
-        resolution = 300
-    if resolution not in QUICK_SCAN_RESOLUTIONS:
-        resolution = 300
-    mode = request.POST.get("color_mode", "Gray")
-    if mode not in sane.ALLOWED_MODES:
-        mode = "Gray"
-    source = request.POST.get("source", "Flatbed")
-    if source not in dict(ScanRule.SOURCE_CHOICES):
-        source = "Flatbed"
+    resolution, mode, source = 300, "Gray", "Flatbed"
     scan_spec = {"resolution": resolution, "color_mode": mode, "page_size": "a4", "source": source}
     try:
         job = jobs.start_quick_scan(scan_spec)
@@ -372,8 +361,8 @@ def scanner_page(request):
         "scan_key_spec": scankey.spec_line(),
         "scan_key_usb": scankey.usb_id_label(),
         "preview_name": preview_name,
-        "resolution_choices": [150, 200, 300],
-        "mode_choices": [("Gray", "Graustufen"), ("Lineart", "Schwarz-Weiß (Text)"), ("Color", "Farbe")],
+        "resolution_choices": [300],
+        "mode_choices": [("Gray", "Graustufen")],
     }
     return render(request, "scanning/scanner.html", context)
 
@@ -381,28 +370,12 @@ def scanner_page(request):
 @require_POST
 @login_required
 def scanner_test_scan(request):
+    resolution, mode = 300, "Gray"
     try:
-        resolution = int(request.POST.get("resolution", "200"))
-    except (TypeError, ValueError):
-        resolution = 200
-    if resolution not in TEST_SCAN_RESOLUTIONS:
-        resolution = 200
-    mode = request.POST.get("mode", "Gray")
-    if mode not in sane.ALLOWED_MODES:
-        mode = "Gray"
-    device = request.POST.get("device", "").strip()
-
-    try:
-        known = sane.list_devices()
+        device, _ = sane.resolve_device(request.POST.get("device", ""))
     except sane.SaneError as exc:
         messages.error(request, str(exc))
         return redirect("scanner")
-    names = [item.name for item in known]
-    if not names:
-        messages.error(request, "Kein Scanner gefunden. USB-Verbindung und Einschalttaste prüfen.")
-        return redirect("scanner")
-    if device not in names:
-        device = names[0]
 
     work_dir = settings.PREVIEW_DIR / f"tmp-{uuid.uuid4().hex[:10]}"
     try:

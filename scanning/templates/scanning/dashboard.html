@@ -39,7 +39,7 @@
       <span class="strip-meta mono">{{ scan_status.devices.0.name }}</span>
     {% else %}
       <span class="strip-value"><span class="led led--warn" aria-hidden="true"></span>Nicht erreichbar</span>
-      <span class="strip-meta">{{ scan_status.error|default:"Kein SANE-Gerät gemeldet." }} <a href="{% url 'scanner' %}">Diagnose</a></span>
+      <span class="strip-meta">{{ scan_status.error|default:"Kein DCP-7030 erkannt." }} <a href="{% url 'scanner' %}">Diagnose</a></span>
     {% endif %}
   </div>
   <div class="strip-cell">

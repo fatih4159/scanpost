@@ -68,10 +68,7 @@ def _start_guard():
 
 def _scan_spec(rule) -> dict:
     return {
-        "resolution": int(rule.resolution),
-        "color_mode": rule.color_mode,
-        "page_size": rule.page_size,
-        "source": rule.source,
+        "resolution": 300, "color_mode": "Gray", "page_size": "a4", "source": "Flatbed",
     }
 
 
@@ -378,17 +375,7 @@ def _run_scan(job_id: int) -> None:
         job_dir = settings.SCANS_DIR / directory
         job_dir.mkdir(parents=True, exist_ok=True)
 
-        if rule:
-            resolution = int(rule.resolution)
-            color_mode = rule.color_mode
-            page_size = rule.page_size
-            source = rule.source
-        else:
-            spec = job.scan_spec or {}
-            resolution = int(spec.get("resolution") or 300)
-            color_mode = spec.get("color_mode") or "Gray"
-            page_size = spec.get("page_size") or "a4"
-            source = spec.get("source") or "Flatbed"
+        resolution, color_mode, page_size, source = 300, "Gray", "a4", "Flatbed"
         request = sane.ScanRequest(
             device=device,
             resolution=resolution,
@@ -508,13 +495,9 @@ def _run_append_scan(job_id: int) -> None:
             raise RuntimeError("Weitere Seiten lassen sich nur an ein PDF anhängen.")
         draft_pdf = documents[0]
 
-        spec = job.scan_spec or {}
         preferred_device = (job.device or "").strip() or settings.DEFAULT_SANE_DEVICE
         device, device_notice = sane.resolve_device(preferred_device)
-        resolution = int(spec.get("resolution") or 300)
-        color_mode = spec.get("color_mode") or "Gray"
-        page_size = spec.get("page_size") or "a4"
-        source = spec.get("source") or "Flatbed"
+        resolution, color_mode, page_size, source = 300, "Gray", "a4", "Flatbed"
         job.device = device
         job.status_detail = "Scanner startet …"
         job.save(update_fields=["device", "status_detail"])
