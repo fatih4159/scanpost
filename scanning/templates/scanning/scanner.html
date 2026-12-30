@@ -10,12 +10,12 @@
       <a class="btn btn--ghost" href="{% url 'scanner' %}">Status neu laden</a>
     </div>
   </div>
-  <p class="lede">SANE spricht den Brother DCP&nbsp;7030 direkt über USB an, CUPS übernimmt den Ausdruck. Die Scan-Taste am Gerät legt einen Schnellscan-Entwurf an; ein Testscan prüft die Verbindung, ohne eine E-Mail zu senden.</p>
+  <p class="lede">Scanpost spricht den Brother DCP&nbsp;7030 direkt über USB an, CUPS übernimmt den Ausdruck. Die Scan-Taste am Gerät legt einen Schnellscan-Entwurf an; ein Testscan prüft die Verbindung, ohne eine E-Mail zu senden.</p>
 </header>
 
 <section class="strip strip--four" aria-label="Hardwarestatus">
   <div class="strip-cell">
-    <span class="strip-label">SANE-Geräte</span>
+    <span class="strip-label">USB-Geräte</span>
     {% if scan_status.devices %}
       {% for device in scan_status.devices %}
       <span class="strip-value">{{ device.description }}</span>
@@ -43,9 +43,9 @@
     {% endif %}
   </div>
   <div class="strip-cell">
-    <span class="strip-label">scanimage</span>
+    <span class="strip-label">Direktscan</span>
     <span class="strip-value mono" style="font-size: 14px">{{ diagnostics.binary|default:"nicht gefunden" }}</span>
-    <span class="strip-meta">Rückgabecode {{ diagnostics.scanimage_rc|default_if_none:"–" }}</span>
+    <span class="strip-meta">A4 · 300 dpi · Graustufen</span>
   </div>
   <div class="strip-cell">
     <span class="strip-label">CUPS</span>
@@ -67,9 +67,7 @@
   <div class="panel">
     <p class="panel-text">Ein Druck auf die <strong>Scan</strong>-Taste des DCP&nbsp;7030 startet einen Schnellscan: Scanbox liest das Flachbett und legt das PDF als Entwurf unter „Wartet auf Freigabe“ ab. Die Empfänger bestimmst du erst dort – gesendet wird nichts ohne deine Freigabe.</p>
     <ul class="check-list" style="margin-top: 16px">
-      <li>Der Tastendienst läuft im Compose-Dienst <code>keys</code> (Container <code>scanbox-keys</code>) und fragt den Scanner jede Sekunde über USB ab – mit derselben Vendor-Abfrage (<code>0xC0/0x03</code>), die auch Brothers <code>brscan-skey</code> verwendet. Das Original ist nur für x86 gebaut und läuft auf dem Raspberry Pi nicht.</li>
-      <li>Die Container teilen sich über <code>ipc: host</code> dieselbe USB-Sperre: Solange ein Scan läuft, pausiert die Tastendruck-Abfrage und läuft danach weiter.</li>
-      <li>Profil ändern: <code>SCANBOX_SCANKEY_RESOLUTION</code>, <code>SCANBOX_SCANKEY_MODE</code>, <code>SCANBOX_SCANKEY_SOURCE</code> und <code>SCANBOX_SCANKEY_PAGE_SIZE</code> in der Stack-Konfiguration setzen.</li>
+      <li>Der Tastendienst läuft im Compose-Dienst <code>keys</code> (Container <code>scanbox-keys</code>) und fragt den Scanner regelmäßig über USB ab – mit derselben Vendor-Abfrage (<code>0xC0/0x03</code>), die auch Brothers <code>brscan-skey</code> verwendet. Das Original ist nur für x86 gebaut und läuft auf dem Raspberry Pi nicht.</li>
       {% if scan_key.last_event %}
       <li>Zuletzt: {{ scan_key.last_event.at|date:"d.m.Y, H:i" }} Uhr · {{ scan_key.last_event.function }} ·
         {% if scan_key.last_event.outcome == "started" and scan_key.last_event.job_id %}<a class="text-link" href="{% url 'job_detail' scan_key.last_event.job_id %}">Schnellscan #{{ scan_key.last_event.job_id }}</a> gestartet
@@ -103,7 +101,7 @@
             <label for="scan-resolution">Auflösung</label>
             <select id="scan-resolution" name="resolution">
               {% for value in resolution_choices %}
-              <option value="{{ value }}"{% if value == 200 %} selected{% endif %}>{{ value }} dpi</option>
+              <option value="{{ value }}"{% if value == 300 %} selected{% endif %}>{{ value }} dpi</option>
               {% endfor %}
             </select>
           </div>
@@ -184,21 +182,15 @@
       <h3 class="panel-title">Wenn der Scanner nicht gefunden wird</h3>
       <ul class="check-list">
         <li>Der DCP-7030 ist eingeschaltet und per USB direkt am Raspberry Pi verbunden (kein Hub mit eigener Stromversorgung dazwischen).</li>
-        <li>Der Container läuft mit <code>privileged: true</code> und der Freigabe <code>/dev/bus/usb:/dev/bus/usb</code> – nur so darf SANE auf das USB-Gerät zugreifen.</li>
-        <li>Das Brother-SANE-Backend ist im Image gebaut. Auf dem Host ist kein Treiber nötig.</li>
-        <li>Erscheint der Scanner unter <code>lsusb</code> als <code>04f9:01ea</code>, aber nicht in <code>scanimage -L</code>, hilft ein Neustart des Containers.</li>
-        <li>Als SANE-Gerätename gilt die Ausgabe von <code>scanimage -L</code> (z. B. <code>brother:bus1;dev0</code>), kein Modellname. Ein unbekannter Name wird automatisch durch das erste gefundene Gerät ersetzt – im Vorgangsprotokoll steht dann ein Hinweis.</li>
         <li>Bei „Device busy“: läuft noch ein anderer Scan? Scanbox führt immer nur einen Auftrag gleichzeitig aus.</li>
         <li>Scan-Taste ohne Wirkung: Läuft der Container <code>scanbox-keys</code>? Im Container zeigt <code>python manage.py run_scan_keys --once --dump</code> die Rohantwort des Scanners.</li>
       </ul>
     </div>
     <div class="panel">
-      <h3 class="panel-title">scanimage -L</h3>
-      <pre class="console" aria-label="Ausgabe von scanimage -L">{{ diagnostics.scanimage }}</pre>
     </div>
     <div class="panel">
-      <h3 class="panel-title">lsusb</h3>
-      <pre class="console" aria-label="Ausgabe von lsusb">{{ diagnostics.usb }}</pre>
+      <h3 class="panel-title">USB-Direktgeräte</h3>
+      <pre class="console" aria-label="Ausgabe von USB-Direktgeräte">{{ diagnostics.usb }}</pre>
     </div>
   </div>
 </section>
