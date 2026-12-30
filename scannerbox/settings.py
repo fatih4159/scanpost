@@ -6,6 +6,7 @@ Portainer-Stack, in Docker Compose und lokal per .env läuft.
 
 import os
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
@@ -143,8 +144,25 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 
+def django_time_zone() -> str:
+    for name in ("DJANGO_TIME_ZONE", "TZ"):
+        raw = (os.environ.get(name) or "").strip()
+        if not raw:
+            continue
+        # Vercel setzt systemseitig TZ=:UTC (POSIX-Prefix), Django will "UTC".
+        value = raw.lstrip(":").strip()
+        if not value:
+            continue
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            continue
+        return value
+    return "Europe/Berlin"
+
+
 LANGUAGE_CODE = "de"
-TIME_ZONE = os.environ.get("TZ", "Europe/Berlin")
+TIME_ZONE = django_time_zone()
 USE_I18N = True
 USE_TZ = True
 
