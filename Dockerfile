@@ -6,6 +6,11 @@
 # Quellen von github.com/saimonn/brscan (GPLv2, Herkunft: Brother-Archiv)
 # lassen sich auf dem Raspberry Pi nativ bauen.
 # ---------------------------------------------------------------------------
+FROM debian:bookworm-slim AS scannerbuild
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev linux-libc-dev
+COPY dcp7030.c /tmp/
+RUN gcc -O2 -Wall /tmp/dcp7030.c -o /dcp7030
+
 FROM python:3.12-slim-bookworm AS backend-builder
 
 ARG BRSCAN_REPO=https://github.com/saimonn/brscan.git
@@ -87,6 +92,7 @@ RUN ln -sf libbrscandec.so.1 /usr/local/lib/libbrscandec.so \
     && ldconfig \
     && (grep -qx 'brother' /etc/sane.d/dll.conf || echo 'brother' >> /etc/sane.d/dll.conf)
 
+COPY --from=scannerbuild /dcp7030 /usr/local/bin/dcp7030
 WORKDIR /app
 
 COPY requirements.txt ./
