@@ -25,16 +25,17 @@ class ScanError(OSError):
     pass
 
 
-def brother_image(device):
+def brother_image(device, timeout=85):
+    timeout = min(timeout, 85)
     from PIL import Image
     path = brother_scanners().get(device)
     if not path:
         raise ScanError("USB-Adresse geändert oder Gerät getrennt. Unter Geräte erneut suchen und speichern.")
     try:
-        raw = subprocess.run(["/usr/local/bin/dcp7030", path], timeout=85,
+        raw = subprocess.run(["/usr/local/bin/dcp7030", path], timeout=timeout,
                              capture_output=True, check=True).stdout
     except subprocess.TimeoutExpired as exc:
-        raise ScanError("Keine Antwort nach 85 Sekunden.") from exc
+        raise ScanError(f"Keine Antwort nach {timeout} Sekunden.") from exc
     except subprocess.CalledProcessError as exc:
         msg = (exc.stderr or b"").decode(errors="replace").strip()[:250]
         if "errno 13:" in msg or "errno 1:" in msg:
