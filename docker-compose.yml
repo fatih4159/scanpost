@@ -18,7 +18,7 @@ x-scanbox-common: &scanbox-common
   image: scanbox:latest
   restart: unless-stopped
   network_mode: host
-  # Gemeinsamer IPC-Namensraum: Das Brother-Backend (scanimage) und der Dienst
+  # Gemeinsamer IPC-Namensraum: Der Direktdienst und der Dienst
   # für die Scan-Taste teilen sich eine System-V-Semaphore als USB-Sperre.
   ipc: host
   privileged: true
@@ -43,13 +43,8 @@ x-scanbox-common: &scanbox-common
     SCANBOX_MAX_MAIL_MB: ${SCANBOX_MAX_MAIL_MB:-20}
     SCANBOX_SCAN_TIMEOUT: ${SCANBOX_SCAN_TIMEOUT:-420}
     SCANBOX_SCANKEY_USB: ${SCANBOX_SCANKEY_USB:-04f9:01ea}
-    SCANBOX_SCANKEY_POLL: ${SCANBOX_SCANKEY_POLL:-1.0}
-    SCANBOX_SCANKEY_RESOLUTION: ${SCANBOX_SCANKEY_RESOLUTION:-300}
-    SCANBOX_SCANKEY_MODE: ${SCANBOX_SCANKEY_MODE:-Gray}
-    SCANBOX_SCANKEY_PAGE_SIZE: ${SCANBOX_SCANKEY_PAGE_SIZE:-a4}
-    SCANBOX_SCANKEY_SOURCE: ${SCANBOX_SCANKEY_SOURCE:-Flatbed}
+    SCANBOX_SCANKEY_POLL: ${SCANBOX_SCANKEY_POLL:-0.4}
     CUPS_SERVER: ${CUPS_SERVER:-localhost:631}
-    SANE_DEBUG_BROTHER: ${SANE_DEBUG_BROTHER:-0}
     TZ: ${TZ:-Europe/Berlin}
 
 services:
