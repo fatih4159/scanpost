@@ -83,3 +83,41 @@ class DockerModelEntryTests(SimpleTestCase):
     def test_dcp7030_entry_keeps_usb_endpoints(self):
         dockerfile = (Path(settings.BASE_DIR) / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn('0x01ea,2,2,"DCP-7030",131,4', dockerfile)
+
+
+@mock.patch.object(sane, "scanimage_binary", return_value="scanimage")
+@mock.patch.object(sane, "list_devices")
+class BrotherOpenTests(SimpleTestCase):
+    device = sane.ScannerDevice("brother:bus2;dev1", "Brother DCP-7030")
+    error = b"scanimage: open of device brother:bus2;dev1 failed: Invalid argument"
+
+    def test_single_scanner_retries_without_device(self, devices, binary):
+        from tempfile import TemporaryDirectory
+
+        devices.return_value = [self.device]
+
+        def execute(command, stdout, **kwargs):
+            if "-d" in command:
+                return mock.Mock(returncode=1, stderr=self.error)
+            stdout.write(b"P5\n1 1\n255\nA")
+            return mock.Mock(returncode=0, stderr=b"")
+
+        with TemporaryDirectory() as folder, mock.patch.object(sane.subprocess, "run", side_effect=execute) as run:
+            output = sane.scan(sane.ScanRequest(self.device.name), Path(folder))
+            self.assertEqual(len(output.pages), 1)
+            first, second = [call.args[0] for call in run.call_args_list]
+            self.assertEqual(second, [first[0], *first[3:]])
+
+    def test_no_retry_for_multiple_devices_or_start_error(self, devices, binary):
+        from tempfile import TemporaryDirectory
+
+        for error, found in [
+            (self.error, [self.device, sane.ScannerDevice("other", "Other")]),
+            (b"scanimage: sane_start: Invalid argument", [self.device]),
+        ]:
+            devices.return_value = found
+            with TemporaryDirectory() as folder, mock.patch.object(sane.subprocess, "run") as run:
+                run.return_value = mock.Mock(returncode=1, stderr=error)
+                with self.assertRaises(sane.SaneError):
+                    sane.scan(sane.ScanRequest(self.device.name), Path(folder))
+                run.assert_called_once()
