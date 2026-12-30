@@ -1,5 +1,7 @@
+from pathlib import Path
 from unittest import mock
 
+from django.conf import settings
 from django.test import SimpleTestCase
 
 from .services import sane
@@ -53,3 +55,15 @@ class FriendlyErrorTests(SimpleTestCase):
             "scanimage: open of device brother:bus1;dev0 failed: Permission denied\n"
         )
         self.assertIn("privileged: true", message)
+
+    def test_scan_start_invalid_argument_is_not_reported_as_bad_parameter(self):
+        message = sane.friendly_error("scanimage: sane_start: Invalid argument\n")
+        self.assertIn("starten", message)
+        self.assertNotIn("Parameter", message)
+        self.assertIn("sane_start: Invalid argument", message)
+
+
+class DockerModelEntryTests(SimpleTestCase):
+    def test_dcp7030_entry_keeps_usb_endpoints(self):
+        dockerfile = (Path(settings.BASE_DIR) / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn('0x01ea,2,2,"DCP-7030",131,4', dockerfile)

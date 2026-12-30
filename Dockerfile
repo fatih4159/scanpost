@@ -17,6 +17,10 @@ RUN apt-get update \
         libsane-dev libusb-dev libusb-1.0-0-dev libncurses-dev \
     && rm -rf /var/lib/apt/lists/*
 
+# Die letzten beiden Werte im DCP-7030-Eintrag sind die USB-Endpunkte
+# (131 = 0x83 Bulk-IN, 4 = 0x04 Bulk-OUT). Fehlen sie, setzt das Backend
+# Ersatzwerte (0x84/0x03), die I-Kommando-Abfrage schlägt fehl und
+# scanimage bricht mit „sane_start: Invalid argument“ ab.
 RUN git clone "${BRSCAN_REPO}" /usr/src/brscan \
     && cd /usr/src/brscan \
     && git checkout --detach "${BRSCAN_COMMIT}" \
@@ -30,8 +34,8 @@ RUN git clone "${BRSCAN_REPO}" /usr/src/brscan \
     && install -m 755 build/brsaneconfig /opt/brother/bin/brsaneconfig \
     && cp -r libbrcolm/GrayCmData /opt/brother/share/sane/brother/ \
     && install -m 644 data/brsanenetdevice.cfg /opt/brother/share/sane/brother/brsanenetdevice.cfg \
-    && sed '/^\[Support Model\]/a 0x01ea,2,2,"DCP-7030"' data/Brsane.ini > /opt/brother/share/sane/brother/Brsane.ini \
-    && grep -q 'DCP-7030' /opt/brother/share/sane/brother/Brsane.ini
+    && sed '/^\[Support Model\]/a 0x01ea,2,2,"DCP-7030",131,4' data/Brsane.ini > /opt/brother/share/sane/brother/Brsane.ini \
+    && grep -q 'DCP-7030",131,4' /opt/brother/share/sane/brother/Brsane.ini
 
 # ---------------------------------------------------------------------------
 # Stufe 2: Laufzeit-Image mit Django-App, SANE, CUPS-Client und Backend.

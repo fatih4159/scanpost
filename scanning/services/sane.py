@@ -198,6 +198,11 @@ def friendly_error(stderr: str) -> str:
         )
     if "no such device" in lowered or "device not found" in lowered or "invalid device" in lowered or "no device" in lowered:
         return "Scanner nicht gefunden – USB-Verbindung, Einschalttaste und SANE-Backend prüfen (Seite „Scanner“)."
+    if "sane_start" in lowered or "sane_open" in lowered:
+        return (
+            "Der Scanner ließ sich nicht starten – USB-Verbindung, Einschalttaste und "
+            f"SANE-Treiber-Backend prüfen (Seite „Scanner“). scanimage: {detail}"
+        )
     if "invalid argument" in lowered or "setting of option" in lowered:
         return (
             "Der Scanner hat einen Parameter abgelehnt (z. B. Auflösung oder Farbmodus). "
