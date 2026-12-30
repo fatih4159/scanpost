@@ -7,6 +7,7 @@ Brother-Backend mit. Alle Aufrufe laufen als Subprozess mit Timeout.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -152,21 +153,44 @@ def scan(request: ScanRequest, out_dir: Path, timeout: int = 420, on_progress=No
     if on_progress:
         on_progress("Scanner startet …")
     started = time.monotonic()
-    try:
-        if request.source == "ADF":
-            result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
-            pages = sorted(out_dir.glob("page-*.pnm"))
-            stderr = result.stderr or ""
-        else:
-            target = out_dir / "page-01.pnm"
-            with open(target, "wb") as handle:
-                result = subprocess.run(command, stdout=handle, stderr=subprocess.PIPE, timeout=timeout)
-            pages = [target] if target.exists() and target.stat().st_size > 0 else []
-            stderr = (result.stderr or b"").decode("utf-8", errors="replace")
-    except subprocess.TimeoutExpired as exc:
-        raise SaneError(
-            "Der Scan hat zu lange gedauert und wurde abgebrochen. Bitte niedrigere Auflösung wählen."
-        ) from exc
+
+    def run_once(command, limit):
+        try:
+            if request.source == "ADF":
+                result = subprocess.run(command, capture_output=True, text=True, timeout=limit)
+                pages = sorted(out_dir.glob("page-*.pnm"))
+                stderr = result.stderr or ""
+            else:
+                target = out_dir / "page-01.pnm"
+                with open(target, "wb") as handle:
+                    result = subprocess.run(command, stdout=handle, stderr=subprocess.PIPE, timeout=limit)
+                pages = [target] if target.exists() and target.stat().st_size > 0 else []
+                stderr = (result.stderr or b"").decode("utf-8", errors="replace")
+        except subprocess.TimeoutExpired as exc:
+            raise SaneError(
+                "Der Scan hat zu lange gedauert und wurde abgebrochen. Bitte niedrigere Auflösung wählen."
+            ) from exc
+        return result, pages, stderr
+
+    result, pages, stderr = run_once(command, timeout)
+    # Ohne -d führt scanimage Erkennung und Öffnen im selben Prozess aus.
+    # Nur vor dem Scanstart wiederholen, damit kein ADF-Blatt verloren geht.
+    if (
+        result.returncode and not pages
+        and not os.environ.get('SANE_DEFAULT_DEVICE')
+        and re.fullmatch(r"brother:bus\d+;dev\d+", request.device)
+        and stderr.strip().endswith(f"open of device {request.device} failed: Invalid argument")
+    ):
+        remaining = timeout - (time.monotonic() - started)
+        if remaining > 0:
+            devices = list_devices(timeout=min(20, remaining))
+            remaining = timeout - (time.monotonic() - started)
+            if remaining > 0 and [d.name for d in devices] == [request.device]:
+                logger.warning("Brother %s: erneuter Versuch ohne -d", request.device)
+                if on_progress:
+                    on_progress("Brother-Scanner wird automatisch geöffnet …")
+                automatic = [command[0], *command[3:]]
+                result, pages, stderr = run_once(automatic, remaining)
 
     if result.returncode != 0 or not pages:
         message = friendly_error(stderr) or f"scanimage endete mit Code {result.returncode}."
@@ -183,7 +207,7 @@ def friendly_error(stderr: str) -> str:
         return ""
     lowered = text.lower()
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    detail = lines[-1][:300] if lines else "unbekannter Fehler"
+    detail = lines[-1].removeprefix("scanimage: ")[:300] if lines else "unbekannter Fehler"
     if "symbol lookup error" in lowered or "undefined symbol" in lowered:
         return (
             "Das Brother-SANE-Backend ließ sich nicht laden (fehlende Bibliotheksfunktion). "
