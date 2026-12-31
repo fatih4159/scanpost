@@ -135,3 +135,51 @@
     window.setTimeout(poll, 1200);
   });
 })();
+
+
+(function () {
+  const panel = document.querySelector("[data-selection]");
+  const boxes = Array.from(document.querySelectorAll("[data-draft]"));
+  const selected = () => boxes.filter(box => box.checked);
+  if (panel) {
+    const all = panel.querySelector("[data-all-drafts]");
+    const update = () => {
+      const n = selected().length;
+      panel.hidden = !boxes.length;
+      all.checked = n === boxes.length;
+      all.indeterminate = n > 0 && n < boxes.length;
+      panel.querySelector("[data-count]").textContent = n + " ausgewählt";
+      panel.querySelector("[data-selection-actions]").hidden = !n;
+    };
+    all.addEventListener("change", () => {
+      boxes.forEach(box => { box.checked = all.checked; });
+      update();
+    });
+    boxes.forEach(box => box.addEventListener("change", update));
+    update();
+  }
+  document.querySelectorAll("[data-rule-approval], [data-edit-drafts]").forEach(form => {
+    form.addEventListener("submit", event => {
+      const bulk = panel && panel.contains(form);
+      const ids = bulk ? selected().map(box => box.value) : [form.elements.draft.value];
+      const rule = form.elements.rule;
+      const question = rule
+        ? ids.length + " Entwurf/Entwürfe einzeln per Gmail senden an " + (rule.dataset.target || rule.selectedOptions[0].text) + "?"
+        : "Empfänger in " + ids.length + " Entwurf/Entwürfen ersetzen? Es wird nichts gesendet.";
+      if (!ids.length || !window.confirm(question)) {
+        event.preventDefault();
+        return;
+      }
+      if (bulk) {
+        form.querySelectorAll("input[name=draft]").forEach(el => el.remove());
+        ids.forEach(id => {
+          const field = document.createElement("input");
+          field.type = "hidden";
+          field.name = "draft";
+          field.value = id;
+          form.appendChild(field);
+        });
+      }
+    });
+  });
+})();
