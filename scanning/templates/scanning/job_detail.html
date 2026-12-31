@@ -40,8 +40,9 @@
   </div>
   <div class="review-layout">
     <div class="panel review-panel">
+      {% include "scanning/_rule_approval.html" %}
       {% if job.is_quick %}
-      <p class="panel-text">Schnellscan ohne Regel: Der Scan liegt als PDF bereit. Trage die Empfänger ein – die E-Mail wird erst nach deiner Freigabe versendet. Die Rohdaten der Scans wurden nach dem Zusammenführen gelöscht.</p>
+      <p class="panel-text">Alternativ kannst du die Empfänger selbst eingeben und mit „Freigeben &amp; senden“ bestätigen.</p>
       <div class="field quick-recipients">
         <label for="approve-recipients">Empfänger</label>
         <textarea id="approve-recipients" name="recipients" rows="2" form="approve-form" placeholder="empfaenger@example.com" spellcheck="false" autocomplete="off" required>{{ job.recipients }}</textarea>
@@ -53,7 +54,7 @@
       <div class="review-actions">
         <form id="approve-form" method="post" action="{% url 'job_approve' job.pk %}" data-confirm="Dokument jetzt freigeben und per Gmail an die Empfänger senden?">
           {% csrf_token %}
-          <button class="btn" type="submit"{% if not account or not account.is_ready or active_job %} disabled{% endif %}>Freigeben &amp; senden</button>
+          <button class="btn btn--ghost" type="submit"{% if not account or not account.is_ready or active_job %} disabled{% endif %}>Freigeben &amp; senden</button>
         </form>
         <form method="post" action="{% url 'job_append_scan' job.pk %}">
           {% csrf_token %}

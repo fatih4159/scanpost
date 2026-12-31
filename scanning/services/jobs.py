@@ -18,6 +18,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from django.conf import settings
+from django.db import transaction
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.utils import timezone
@@ -692,3 +693,46 @@ def purge_old_jobs(now=None) -> int:
         job.delete()
         removed += 1
     return removed
+
+
+def _send_selection(ids):
+    for pk in ids:
+        _run_approved(pk)
+
+
+def process_drafts(ids, *, rule_token="", recipients=None):
+    """Edit recipients without sending, or approve separate emails via a displayed rule."""
+    from django.core import signing
+
+    ids = list(dict.fromkeys(ids))
+    if not ids or len(ids) > 150:
+        raise RuntimeError("Bitte 1 bis 150 Entwürfe auswählen.")
+    with _start_guard(), transaction.atomic():
+        drafts = list(ScanJob.objects.filter(pk__in=ids, status=ScanJob.STATUS_REVIEW))
+        if len(drafts) != len(ids) or active_job():
+            raise RuntimeError("Auswahl nicht mehr verfügbar oder ein Auftrag läuft. Bitte erneut prüfen.")
+        if recipients is not None:
+            for draft in drafts:
+                _apply_recipients(draft, recipients)
+            return
+        try:
+            pk, addresses = signing.loads(rule_token, salt="approval-rule")
+        except signing.BadSignature as exc:
+            raise RuntimeError("Bitte eine aktive Regel auswählen.") from exc
+        rule = ScanRule.objects.filter(pk=pk, enabled=True).first()
+        if not rule or rule.recipient_list() != addresses:
+            raise RuntimeError("Regel geändert oder deaktiviert. Bitte Empfänger erneut prüfen.")
+        account = MailAccount.load()
+        if not account or not account.is_ready:
+            raise RuntimeError("Bitte zuerst Gmail einrichten.")
+        for draft in drafts:
+            _stored_documents(draft)
+            _apply_recipients(draft, "\n".join(addresses))
+            if draft.is_quick:
+                _refresh_quick_message(draft)
+            _append_log(draft.pk, f"Empfänger aus Regel „{rule.name}“ übernommen.")
+        ScanJob.objects.filter(pk__in=ids).update(
+            status=ScanJob.STATUS_SENDING, status_detail="Freigegeben – Versand vorgemerkt",
+            approved_at=timezone.now(), finished_at=None, error="",
+        )
+        transaction.on_commit(lambda: _spawn(_send_selection, ids))

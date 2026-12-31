@@ -4,6 +4,7 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
+    path("scans/auswahl/", views.process_drafts, name="process_drafts"),
     path("", views.dashboard, name="dashboard"),
     path(
         "login/",

@@ -1,0 +1,18 @@
+{% if approval_rules %}
+<form method="post" action="{% url 'process_drafts' %}" data-rule-approval>
+  {% csrf_token %}
+  {% if job %}<input type="hidden" name="draft" value="{{ job.pk }}">{% endif %}
+  <div class="field">
+    <label>Empfänger aus aktiver Regel
+      <select name="rule" required>
+        {% if approval_rules|length > 1 or job.rule_id %}<option value="">Regel auswählen</option>{% endif %}
+        {% for rule in approval_rules %}
+        <option value="{{ rule.token }}"{% if job.rule_id == rule.pk %} selected{% endif %}>{{ rule.name }} · {{ rule.recipient_list|join:", " }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </div>
+  <button class="btn" type="submit" name="action" value="approve"{% if active_job %} disabled{% endif %}>Freigeben</button>
+  <span class="helptext">Sendet jeden Entwurf einzeln an die angezeigten Regel-Empfänger.</span>
+</form>
+{% endif %}

@@ -4,6 +4,7 @@ import shutil
 import uuid
 
 from django.conf import settings
+from django.core import signing
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.http import FileResponse, Http404, JsonResponse
@@ -63,12 +64,43 @@ def dashboard(request):
     return render(request, "scanning/dashboard.html", context)
 
 
+def _approval_rules():
+    rules = []
+    for rule in ScanRule.objects.filter(enabled=True).order_by("name"):
+        addresses = rule.recipient_list()
+        if addresses:
+            rule.token = signing.dumps([rule.pk, addresses], salt="approval-rule")
+            rules.append(rule)
+    return rules
+
+
+@require_POST
+@login_required
+def process_drafts(request):
+    raw = request.POST.getlist("draft")
+    try:
+        if not all(re.fullmatch(r"[1-9][0-9]{0,17}", value) for value in raw):
+            raise RuntimeError("Ungültige Auswahl.")
+        ids = list(dict.fromkeys(map(int, raw)))
+        if request.POST.get("action") == "edit":
+            jobs.process_drafts(ids, recipients=request.POST.get("recipients", ""))
+            messages.success(request, f"Empfänger für {len(ids)} Entwurf/Entwürfe gespeichert. Kein Versand.")
+        elif request.POST.get("action") == "approve":
+            jobs.process_drafts(ids, rule_token=request.POST.get("rule", ""))
+            messages.success(request, f"Freigabe erteilt. {len(ids)} E-Mail(s) für den Versand vorgemerkt.")
+        else:
+            raise RuntimeError("Bitte eine Aktion auswählen.")
+    except RuntimeError as exc:
+        messages.error(request, str(exc))
+    return redirect("jobs")
+
+
 @login_required
 def jobs_page(request):
     return render(
         request,
         "scanning/jobs.html",
-        {"nav": "jobs", "job_list": ScanJob.objects.all()[:150], "active_job": jobs.active_job()},
+        {"nav": "jobs", "approval_rules": _approval_rules(), "job_list": ScanJob.objects.all()[:150], "active_job": jobs.active_job()},
     )
 
 
@@ -91,6 +123,7 @@ def job_detail(request, pk):
         "job": job,
         "files": files,
         "is_review": is_review,
+        "approval_rules": _approval_rules() if is_review else [],
         "pdf_preview": pdf_preview,
         "account": MailAccount.load() if is_review else None,
         "active_job": jobs.active_job() if is_review else None,
