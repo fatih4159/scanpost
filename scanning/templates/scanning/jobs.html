@@ -29,6 +29,22 @@
 {% endif %}
 
 {% if job_list %}
+<section class="panel" style="margin-top:20px" data-selection>
+  <label><input type="checkbox" data-all-drafts> Alle Entwürfe auswählen</label>
+  <strong data-count aria-live="polite">0 ausgewählt</strong>
+  <div data-selection-actions hidden>
+    {% include "scanning/_rule_approval.html" %}
+    <form method="post" action="{% url 'process_drafts' %}" data-edit-drafts>
+      {% csrf_token %}
+      <div class="field">
+        <label for="bulk-addresses">Empfänger der Auswahl ersetzen</label>
+        <textarea id="bulk-addresses" name="recipients" rows="2" required placeholder="Adressen mit Komma trennen"></textarea>
+      </div>
+      <button class="btn btn--ghost" name="action" value="edit" type="submit"{% if active_job %} disabled{% endif %}>Empfänger speichern</button>
+      <span class="helptext">Ohne Versand. Die Regeln bleiben unverändert.</span>
+    </form>
+  </div>
+</section>
 <div class="table-wrap" style="margin-top: 24px">
   <table class="table">
     <thead>
@@ -46,6 +62,7 @@
       {% for job in job_list %}
       <tr>
         <td>
+          {% if job.is_review %}<input type="checkbox" data-draft value="{{ job.pk }}" aria-label="Entwurf {{ job.pk }} auswählen">{% endif %}
           <a class="row-link" href="{% url 'job_detail' job.pk %}">{{ job.rule_name }}</a>
           <span class="row-sub">{{ job.get_trigger_display }} · {{ job.mode_label }} · #{{ job.pk }}</span>
         </td>
@@ -57,7 +74,15 @@
         <td class="num">{{ job.pages }}</td>
         <td class="num">{{ job.size_bytes|filesize }}</td>
         <td class="num">{{ job.created_at|date:"d.m.Y H:i" }}</td>
-        <td class="cell-right"><a class="section-link" href="{% url 'job_detail' job.pk %}">Öffnen</a></td>
+        <td class="cell-right">{% if job.is_review and approval_rules|length == 1 and not job.rule_id or job.is_review and approval_rules|length == 1 and job.rule_id == approval_rules.0.pk %}
+          <form method="post" action="{% url 'process_drafts' %}" data-rule-approval style="display:inline">
+            {% csrf_token %}
+            <input type="hidden" name="draft" value="{{ job.pk }}">
+            <input type="hidden" name="rule" value="{{ approval_rules.0.token }}" data-target="{{ approval_rules.0.name }} · {{ approval_rules.0.recipient_list|join:', ' }}">
+            <button type="submit" class="btn btn--sm" name="action" value="approve"{% if active_job %} disabled{% endif %}>Freigeben</button>
+            <span class="row-sub">{{ approval_rules.0.recipient_list|join:", " }}</span>
+          </form>
+          {% elif job.is_review and approval_rules %}<a class="btn btn--sm" href="{% url 'job_detail' job.pk %}#review-title">Freigeben</a> {% endif %}<a class="section-link" href="{% url 'job_detail' job.pk %}">Öffnen</a></td>
       </tr>
       {% endfor %}
     </tbody>
